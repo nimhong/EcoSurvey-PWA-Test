@@ -206,26 +206,23 @@ async function deleteRecord(storeName, key) {
  * 用于生成系统样线识别码等连续编号，避免并发操作取得相同序号。
  */
 async function nextCounter(key, initialValue = 0) {
-    return runTransaction(STORE_NAMES.counters, 'readwrite', transaction => {
+    const db = await openDatabase();
+
+    return new Promise((resolve, reject) => {
+        const transaction = db.transaction(STORE_NAMES.counters, 'readwrite');
         const store = transaction.objectStore(STORE_NAMES.counters);
         const request = store.get(key);
+        let nextValue = null;
 
         request.onsuccess = () => {
             const current = request.result?.value ?? initialValue;
-            store.put({ key, value: current + 1 });
+            nextValue = current + 1;
+            store.put({ key, value: nextValue });
         };
 
-        return new Promise((resolve, reject) => {
-            transaction.oncomplete = () => {
-                // 事务完成后读取已提交的计数器值。
-                getRecord(STORE_NAMES.counters, key).then(
-                    record => resolve(record.value),
-                    reject
-                );
-            };
-            transaction.onerror = () => reject(transaction.error);
-            transaction.onabort = () => reject(transaction.error || new Error('计数器更新失败。'));
-        });
+        transaction.oncomplete = () => resolve(nextValue);
+        transaction.onerror = () => reject(transaction.error || new Error('计数器更新失败。'));
+        transaction.onabort = () => reject(transaction.error || new Error('计数器更新已中止。'));
     });
 }
 
