@@ -203,7 +203,10 @@ function normalizeAnimalRecord(input, sessionId) {
         ),
         local_habitat: normalizeOptionalText(input.local_habitat),
         behavior_type: normalizeStringArray(input.behavior_type, '行为类型'),
-        evidence_type: normalizeStringArray(\n            input.evidence_type === undefined ? ['目击'] : input.evidence_type,\n            '证据类型'\n        ),
+        evidence_type: normalizeStringArray(
+            input.evidence_type === undefined ? ['目击'] : input.evidence_type,
+            '证据类型'
+        ),
         remark: normalizeOptionalText(input.remark)
     };
 
