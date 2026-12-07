@@ -76,7 +76,7 @@ function requiredText(value, label) {
 function normalizeDate(value, label) {
     if (value === undefined || value === null || value === '') return null;
     const result = String(value).trim();
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(result)) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(result)) {
         throw new Error(`${label}必须使用 YYYY-MM-DD 格式。`);
     }
     const date = new Date(`${result}T00:00:00`);
