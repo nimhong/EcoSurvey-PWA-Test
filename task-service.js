@@ -376,6 +376,7 @@ async function softDeleteTask(taskId) {
 /** 恢复任务及本次由该任务级联删除的子记录。 */
 async function restoreTask(taskId) {
     const storeNames = [
+        STORE_NAMES.projects,
         STORE_NAMES.tasks,
         STORE_NAMES.transects,
         STORE_NAMES.sessions,
@@ -426,28 +427,28 @@ async function restoreTask(taskId) {
 
                 function restoreTaskRecords() {
                     task.deleted_at = null;
-                task.updated_at = nowIso();
-                taskStore.put(task);
+                    task.updated_at = nowIso();
+                    taskStore.put(task);
 
-                const groups = [
-                    [STORE_NAMES.transects, results.transects],
-                    [STORE_NAMES.sessions, results.sessions],
-                    [STORE_NAMES.animalRecords, results.animalRecords],
-                    [STORE_NAMES.drafts, results.drafts]
-                ];
+                    const groups = [
+                        [STORE_NAMES.transects, results.transects],
+                        [STORE_NAMES.sessions, results.sessions],
+                        [STORE_NAMES.animalRecords, results.animalRecords],
+                        [STORE_NAMES.drafts, results.drafts]
+                    ];
 
-                let restoredCount = 0;
-                for (const [storeName, records] of groups) {
-                    const store = transaction.objectStore(storeName);
-                    for (const record of records) {
-                        if (record.deleted_by_cascade === taskId) {
-                            record.deleted_at = null;
-                            delete record.deleted_by_cascade;
-                            store.put(record);
-                            restoredCount += 1;
+                    let restoredCount = 0;
+                    for (const [storeName, records] of groups) {
+                        const store = transaction.objectStore(storeName);
+                        for (const record of records) {
+                            if (record.deleted_by_cascade === taskId) {
+                                record.deleted_at = null;
+                                delete record.deleted_by_cascade;
+                                store.put(record);
+                                restoredCount += 1;
+                            }
                         }
                     }
-                }
 
                     resolve({
                         task_id: taskId,
