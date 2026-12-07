@@ -49,13 +49,6 @@ function normalizeRequiredText(value, fieldName) {
     return normalized;
 }
 
-function makeRequestPromise(request) {
-    return new Promise((resolve, reject) => {
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error || new Error('数据库请求失败。'));
-    });
-}
-
 function isActive(record) {
     return record && !record.deleted_at;
 }
@@ -198,24 +191,29 @@ async function softDeleteProject(projectId) {
                     return;
                 }
 
-                const tasks = results.tasks.filter(item => item.project_id === projectId);
+                // 只沿着当前仍然有效的父级向下级联。
+                // 如果某个任务/样线/场次此前已被单独删除，不触碰其后代，
+                // 避免恢复项目时错误恢复到仍处于删除状态的父级之下。
+                const tasks = results.tasks.filter(item =>
+                    item.project_id === projectId && isActive(item)
+                );
                 const taskIds = new Set(tasks.map(item => item.task_id));
 
                 const transects = results.transects.filter(item =>
-                    item.task_id && taskIds.has(item.task_id)
+                    isActive(item) && item.task_id && taskIds.has(item.task_id)
                 );
                 const transectIds = new Set(transects.map(item => item.transect_record_id));
 
                 const sessions = results.sessions.filter(item =>
-                    transectIds.has(item.transect_record_id)
+                    isActive(item) && transectIds.has(item.transect_record_id)
                 );
                 const sessionIds = new Set(sessions.map(item => item.session_id));
 
                 const animalRecords = results.animalRecords.filter(item =>
-                    sessionIds.has(item.session_id)
+                    isActive(item) && sessionIds.has(item.session_id)
                 );
                 const drafts = results.drafts.filter(item =>
-                    sessionIds.has(item.session_id)
+                    isActive(item) && sessionIds.has(item.session_id)
                 );
 
                 project.deleted_at = deletedAt;
