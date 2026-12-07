@@ -19,6 +19,15 @@ const CHECK_STORES = Object.freeze([
     STORE_NAMES.drafts
 ]);
 
+const ENTITY_ID_FIELDS = Object.freeze({
+    project: 'project_id',
+    task: 'task_id',
+    transect: 'transect_record_id',
+    session: 'session_id',
+    animal_record: 'record_id',
+    draft: 'draft_id'
+});
+
 function createIssue({
     code,
     entityType,
@@ -27,16 +36,12 @@ function createIssue({
     relatedId,
     message
 }) {
+    const idField = ENTITY_ID_FIELDS[entityType];
+
     return {
         code,
         entity_type: entityType,
-        record_id: record?.project_id
-            || record?.task_id
-            || record?.transect_record_id
-            || record?.session_id
-            || record?.record_id
-            || record?.draft_id
-            || null,
+        record_id: idField ? record?.[idField] ?? null : null,
         related_type: relatedType,
         related_id: relatedId ?? null,
         deleted: Boolean(record?.deleted_at),
