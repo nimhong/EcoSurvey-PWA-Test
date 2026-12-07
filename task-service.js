@@ -79,8 +79,19 @@ function normalizeDate(value, label) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(result)) {
         throw new Error(`${label}必须使用 YYYY-MM-DD 格式。`);
     }
-    const date = new Date(`${result}T00:00:00`);
-    if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== result) {
+    // 使用日历规则校验，不依赖浏览器本地时区。
+    // 避免 UTC+ 时区在本地午夜转换为前一天，导致合法日期被误判。
+    const [year, month, day] = result.split('-').map(Number);
+    const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const daysInMonth = [
+        31, leapYear ? 29 : 28, 31, 30, 31, 30,
+        31, 31, 30, 31, 30, 31
+    ];
+
+    if (
+        month < 1 || month > 12 ||
+        day < 1 || day > daysInMonth[month - 1]
+    ) {
         throw new Error(`${label}不是有效日期。`);
     }
     return result;
