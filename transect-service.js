@@ -276,7 +276,6 @@ async function updateTransect(transectRecordId, changes = {}) {
     merged.sort_order = Number.isFinite(merged.sort_order) ? merged.sort_order : 0;
     merged.updated_at = nowIso();
 
-    const oldTaskId = current.task_id ?? null;
     const newTaskId = merged.task_id ?? null;
     const storeNames = [STORE_NAMES.transects, STORE_NAMES.tasks];
 
@@ -289,9 +288,11 @@ async function updateTransect(transectRecordId, changes = {}) {
             const allRequest = transectStore.getAll();
             let latestRecord;
             let allRecords;
+            let latestLoaded = false;
+            let allLoaded = false;
 
             const tryUpdate = () => {
-                if (!latestRecord || !allRecords) return;
+                if (!latestLoaded || !allLoaded) return;
 
                 if (!isActive(latestRecord)) {
                     resolve(false);
@@ -331,10 +332,12 @@ async function updateTransect(transectRecordId, changes = {}) {
 
             request.onsuccess = () => {
                 latestRecord = request.result;
+                latestLoaded = true;
                 tryUpdate();
             };
             allRequest.onsuccess = () => {
                 allRecords = allRequest.result || [];
+                allLoaded = true;
                 tryUpdate();
             };
         });
