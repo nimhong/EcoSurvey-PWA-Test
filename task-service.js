@@ -281,6 +281,7 @@ async function copyTask(sourceTaskId, options = {}) {
 async function softDeleteTask(taskId) {
     const deletedAt = nowIso();
     const storeNames = [
+        STORE_NAMES.projects,
         STORE_NAMES.tasks,
         STORE_NAMES.transects,
         STORE_NAMES.sessions,
@@ -408,7 +409,23 @@ async function restoreTask(taskId) {
                     return;
                 }
 
-                task.deleted_at = null;
+                // 项目仍处于删除状态时，不允许单独恢复其下属任务。
+                if (task.project_id) {
+                    const projectRequest = transaction.objectStore(STORE_NAMES.projects).get(task.project_id);
+                    projectRequest.onsuccess = () => {
+                        if (!isActive(projectRequest.result)) {
+                            resolve(false);
+                            return;
+                        }
+                        restoreTaskRecords();
+                    };
+                    return;
+                }
+
+                restoreTaskRecords();
+
+                function restoreTaskRecords() {
+                    task.deleted_at = null;
                 task.updated_at = nowIso();
                 taskStore.put(task);
 
@@ -432,10 +449,11 @@ async function restoreTask(taskId) {
                     }
                 }
 
-                resolve({
-                    task_id: taskId,
-                    restored_records: restoredCount
-                });
+                    resolve({
+                        task_id: taskId,
+                        restored_records: restoredCount
+                    });
+                }
             };
 
             taskRequest.onsuccess = () => {
