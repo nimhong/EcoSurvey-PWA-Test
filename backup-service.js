@@ -144,7 +144,8 @@ function assert(condition, message) {
  * 校验备份结构、仓库主键、唯一索引及必要的父子关联。
  * 校验在写入数据库前完成，任何错误都不会触碰当前正式数据。
  */
-function validateBackup(backup) {
+function validateBackup(backup, options = {}) {
+    const { checkRelations = true } = options;
     assert(
         backup && typeof backup === 'object' && !Array.isArray(backup),
         '备份文件内容必须是 JSON 对象。'
@@ -197,45 +198,50 @@ function validateBackup(backup) {
     assertUniqueIndex(normalizedStores[STORE_NAMES.transects], 'system_code', '样线系统识别码');
     assertUniqueIndex(normalizedStores[STORE_NAMES.animalRecords], 'event_id', '动物事件编号');
 
-    const projectIds = new Set(normalizedStores[STORE_NAMES.projects].map(x => x.project_id));
-    const taskIds = new Set(normalizedStores[STORE_NAMES.tasks].map(x => x.task_id));
-    const transectIds = new Set(normalizedStores[STORE_NAMES.transects].map(x => x.transect_record_id));
-    const sessionIds = new Set(normalizedStores[STORE_NAMES.sessions].map(x => x.session_id));
-
-    for (const task of normalizedStores[STORE_NAMES.tasks]) {
-        if (task.project_id) {
-            assert(projectIds.has(task.project_id), `任务 ${task.task_id} 关联的项目不存在。`);
+    // 外部导入默认检查完整父子关联；内部自动快照恢复可跳过此项，
+    // 以便恢复历史数据时不因既存孤儿记录而被阻断，也绝不自动删除记录。
+    if (checkRelations) {
+        const projectIds = new Set(normalizedStores[STORE_NAMES.projects].map(x => x.project_id));
+        const taskIds = new Set(normalizedStores[STORE_NAMES.tasks].map(x => x.task_id));
+        const transectIds = new Set(normalizedStores[STORE_NAMES.transects].map(x => x.transect_record_id));
+        const sessionIds = new Set(normalizedStores[STORE_NAMES.sessions].map(x => x.session_id));
+    
+        for (const task of normalizedStores[STORE_NAMES.tasks]) {
+            if (task.project_id) {
+                assert(projectIds.has(task.project_id), `任务 ${task.task_id} 关联的项目不存在。`);
+            }
         }
-    }
-
-    for (const transect of normalizedStores[STORE_NAMES.transects]) {
-        if (transect.task_id) {
-            assert(taskIds.has(transect.task_id), `样线 ${transect.transect_record_id} 关联的任务不存在。`);
+    
+        for (const transect of normalizedStores[STORE_NAMES.transects]) {
+            if (transect.task_id) {
+                assert(taskIds.has(transect.task_id), `样线 ${transect.transect_record_id} 关联的任务不存在。`);
+            }
         }
-    }
-
-    for (const session of normalizedStores[STORE_NAMES.sessions]) {
-        assert(
-            transectIds.has(session.transect_record_id),
-            `场次 ${session.session_id} 关联的样线不存在。`
-        );
-    }
-
-    for (const record of normalizedStores[STORE_NAMES.animalRecords]) {
-        assert(
-            sessionIds.has(record.session_id),
-            `动物记录 ${record.record_id} 关联的场次不存在。`
-        );
-    }
-
-    for (const draft of normalizedStores[STORE_NAMES.drafts]) {
-        if (draft.session_id) {
+    
+        for (const session of normalizedStores[STORE_NAMES.sessions]) {
             assert(
-                sessionIds.has(draft.session_id),
-                `草稿 ${draft.draft_id} 关联的场次不存在。`
+                transectIds.has(session.transect_record_id),
+                `场次 ${session.session_id} 关联的样线不存在。`
             );
         }
-    }
+    
+        for (const record of normalizedStores[STORE_NAMES.animalRecords]) {
+            assert(
+                sessionIds.has(record.session_id),
+                `动物记录 ${record.record_id} 关联的场次不存在。`
+            );
+        }
+    
+        for (const draft of normalizedStores[STORE_NAMES.drafts]) {
+            if (draft.session_id) {
+                assert(
+                    sessionIds.has(draft.session_id),
+                    `草稿 ${draft.draft_id} 关联的场次不存在。`
+                );
+            }
+        }
+    
+        }
 
     return normalizedStores;
 }
@@ -257,6 +263,15 @@ function assertUniqueIndex(records, field, label) {
  * IndexedDB 事务具有原子性：任何 clear/put 失败都会回滚整个事务。
  */
 async function replaceAllData(stores) {
+    // 写入函数自身再次校验，避免未来新增调用路径绕过结构、主键和唯一索引检查。
+    // 此处不检查父子关联，保证内部快照可以原样恢复历史异常数据。
+    const validatedStores = validateBackup({
+        backup_format: BACKUP_FORMAT,
+        backup_version: BACKUP_VERSION,
+        database_name: DB_NAME,
+        stores
+    }, { checkRelations: false });
+
     const db = await openDatabase();
 
     return new Promise((resolve, reject) => {
@@ -267,7 +282,7 @@ async function replaceAllData(stores) {
                 const store = transaction.objectStore(storeName);
                 store.clear();
 
-                for (const record of stores[storeName]) {
+                for (const record of validatedStores[storeName]) {
                     store.put(record);
                 }
             }
@@ -277,7 +292,7 @@ async function replaceAllData(stores) {
             return;
         }
 
-        transaction.oncomplete = () => resolve(countRecords(stores));
+        transaction.oncomplete = () => resolve(countRecords(validatedStores));
         transaction.onerror = () => reject(
             transaction.error || new Error('数据替换失败，原数据已回滚。')
         );
@@ -355,7 +370,7 @@ async function restoreLatestAutomaticBackup() {
         throw new Error('没有可恢复的导入前自动备份。');
     }
 
-    const validatedStores = validateBackup(snapshot.backup);
+    const validatedStores = validateBackup(snapshot.backup, { checkRelations: false });
     const recordCounts = await replaceAllData(validatedStores);
 
     return {
