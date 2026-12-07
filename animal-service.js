@@ -174,12 +174,12 @@ function makeEventId(session, sequence) {
 }
 
 /** 为指定场次分配一个新事件编号，并永久保留。 */
-async function allocateEventId(session) {
+async function allocateEventId(session, recordId = null) {
     const counterKey = `event_number:${session.session_id}`;
     const sequence = await nextCounter(counterKey, 0);
     const eventId = makeEventId(session, sequence);
 
-    await reserveEventId(eventId);
+    await reserveEventId(eventId, recordId);
     return eventId;
 }
 
@@ -203,7 +203,7 @@ function normalizeAnimalRecord(input, sessionId) {
         ),
         local_habitat: normalizeOptionalText(input.local_habitat),
         behavior_type: normalizeStringArray(input.behavior_type, '行为类型'),
-        evidence_type: normalizeStringArray(input.evidence_type, '证据类型'),
+        evidence_type: normalizeStringArray(\n            input.evidence_type === undefined ? ['目击'] : input.evidence_type,\n            '证据类型'\n        ),
         remark: normalizeOptionalText(input.remark)
     };
 
@@ -216,7 +216,7 @@ async function createAnimalRecord(input = {}) {
     const session = await validateSession(input.session_id);
     const normalized = normalizeAnimalRecord(input, session.session_id);
     const recordId = createId();
-    const eventId = await allocateEventId(session);
+    const eventId = await allocateEventId(session, recordId);
     const timestamp = nowIso();
 
     const record = {
@@ -284,7 +284,7 @@ async function updateAnimalRecord(recordId, changes = {}) {
 
     let nextEventId = current.event_id;
     if (sessionChanged) {
-        nextEventId = await allocateEventId(targetSession);
+        nextEventId = await allocateEventId(targetSession, recordId);
     }
 
     const updated = {
@@ -332,7 +332,7 @@ async function reassignSessionEventIds(sessionId) {
         assignments.push({
             record_id: record.record_id,
             old_event_id: record.event_id,
-            new_event_id: await allocateEventId(session)
+            new_event_id: await allocateEventId(session, record.record_id)
         });
     }
 
