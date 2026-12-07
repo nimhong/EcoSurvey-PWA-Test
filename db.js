@@ -198,8 +198,24 @@ async function putRecord(storeName, record) {
     );
 }
 
-/** 按主键删除记录。永久删除业务数据前，必须先处理编号保留规则。 */
+/**
+ * 通用物理删除仅允许用于非业务核心仓库。
+ * 项目、任务、样线、场次、动物记录和草稿必须通过各自业务服务处理，
+ * 避免绕过级联删除、恢复标记及永久编号保留规则。
+ * counters 和编号保留仓库也不允许通过此通用入口删除。
+ */
+const DIRECT_DELETE_ALLOWED_STORES = new Set([
+    STORE_NAMES.meta,
+    STORE_NAMES.settings
+]);
+
 async function deleteRecord(storeName, key) {
+    if (!DIRECT_DELETE_ALLOWED_STORES.has(storeName)) {
+        throw new Error(
+            `禁止通过通用接口物理删除仓库“${storeName}”。请使用对应业务服务。`
+        );
+    }
+
     return runTransaction(storeName, 'readwrite', transaction =>
         requestToPromise(transaction.objectStore(storeName).delete(key))
     );
