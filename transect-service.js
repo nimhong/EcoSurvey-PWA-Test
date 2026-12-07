@@ -81,6 +81,21 @@ function normalizeOptionalText(value) {
     return String(value ?? '').trim();
 }
 
+
+function hasTransectCodeConflict(records, code, taskId, excludeTransectId = null) {
+    return records.some(item => {
+        if (!isActive(item)) return false;
+        if (item.transect_record_id === excludeTransectId) return false;
+        if (item.transect_code !== code) return false;
+
+        const sameScope = taskId
+            ? item.task_id === taskId
+            : !item.task_id;
+
+        return sameScope;
+    });
+}
+
 async function validateTask(taskId) {
     if (taskId === null || taskId === undefined || taskId === '') return null;
 
@@ -174,7 +189,17 @@ async function createTransect(input = {}) {
         : [STORE_NAMES.transects];
 
     await runTransaction(storeNames, 'readwrite', transaction => {
-        transaction.objectStore(STORE_NAMES.transects).add(transect);
+        const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const allRequest = transectStore.getAll();
+
+        allRequest.onsuccess = () => {
+            if (hasTransectCodeConflict(allRequest.result, transectCode, taskId)) {
+                transaction.abort();
+                return;
+            }
+
+            transectStore.add(transect);
+        };
 
         if (taskId) {
             const taskStore = transaction.objectStore(STORE_NAMES.tasks);
@@ -261,14 +286,29 @@ async function updateTransect(transectRecordId, changes = {}) {
         const request = transectStore.get(transectRecordId);
 
         return new Promise(resolve => {
-            request.onsuccess = () => {
-                const latest = request.result;
-                if (!isActive(latest)) {
+            const allRequest = transectStore.getAll();
+            let latestRecord;
+            let allRecords;
+
+            const tryUpdate = () => {
+                if (!latestRecord || !allRecords) return;
+
+                if (!isActive(latestRecord)) {
                     resolve(false);
                     return;
                 }
 
-                transectStore.put({ ...latest, ...merged });
+                if (hasTransectCodeConflict(
+                    allRecords,
+                    merged.transect_code,
+                    merged.task_id,
+                    transectRecordId
+                )) {
+                    transaction.abort();
+                    return;
+                }
+
+                transectStore.put({ ...latestRecord, ...merged });
 
                 // 归属调整到任务时，目标任务自动恢复为进行中。
                 if (newTaskId) {
@@ -286,7 +326,16 @@ async function updateTransect(transectRecordId, changes = {}) {
                 }
 
                 // 原任务不因移出一条样线而自动改变状态。
-                resolve({ ...latest, ...merged });
+                resolve({ ...latestRecord, ...merged });
+            };
+
+            request.onsuccess = () => {
+                latestRecord = request.result;
+                tryUpdate();
+            };
+            allRequest.onsuccess = () => {
+                allRecords = allRequest.result || [];
+                tryUpdate();
             };
         });
     });
