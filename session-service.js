@@ -1,0 +1,618 @@
+/**
+ * EcoSurvey V2 - 调查场次业务服务
+ *
+ * 负责场次新增、读取、查询、修改、复制、软删除和恢复。
+ *
+ * 场次编号规则：
+ * - 同一条样线、同一调查日期内递增：S01、S02……
+ * - 不同日期从 S01 重新开始。
+ * - 已分配编号永久保留，删除或修改场次后均不回收。
+ * - 调整日期或所属样线时，为场次重新分配编号。
+ *
+ * 日期默认值使用北京时间（Asia/Shanghai），不依赖设备所在时区。
+ * created_at、updated_at、deleted_at 等审计时间统一保存 ISO UTC 时间。
+ *
+ * 场次字段配置保存快照；样线配置变化不会自动改变历史场次。
+ */
+
+import {
+    STORE_NAMES,
+    runTransaction,
+    getRecord,
+    getAllRecords,
+    putRecord,
+    nextCounter
+} from './db.js';
+
+const SESSION_EDITABLE_FIELDS = Object.freeze([
+    'transect_record_id',
+    'survey_date',
+    'observers',
+    'identifiers',
+    'recorder',
+    'weather',
+    'air_temperature',
+    'water_temperature',
+    'humidity',
+    'ph',
+    'main_habitat',
+    'disturbance_type',
+    'disturbance_level',
+    'remark',
+    'field_config_snapshot'
+]);
+
+const SESSION_COPY_FIELDS = Object.freeze([
+    'observers',
+    'identifiers',
+    'recorder',
+    'weather',
+    'air_temperature',
+    'water_temperature',
+    'humidity',
+    'ph',
+    'main_habitat',
+    'disturbance_type',
+    'disturbance_level',
+    'remark'
+]);
+
+function nowIso() {
+    return new Date().toISOString();
+}
+
+/** 返回北京时间日历日期，格式 YYYY-MM-DD。 */
+function getBeijingDate() {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Shanghai',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit'
+    }).formatToParts(new Date());
+
+    const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+    return `${values.year}-${values.month}-${values.day}`;
+}
+
+function createId() {
+    if (!globalThis.crypto?.randomUUID) {
+        throw new Error('当前浏览器不支持安全 UUID 生成，无法创建调查场次。');
+    }
+    return globalThis.crypto.randomUUID();
+}
+
+function cloneValue(value) {
+    if (value === undefined) return undefined;
+    return structuredClone(value);
+}
+
+function isActive(record) {
+    return Boolean(record && !record.deleted_at);
+}
+
+function normalizeDate(value) {
+    const result = String(value ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(result)) {
+        throw new Error('调查日期必须使用 YYYY-MM-DD 格式。');
+    }
+
+    const [year, month, day] = result.split('-').map(Number);
+    const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+    const daysInMonth = [
+        31, leapYear ? 29 : 28, 31, 30, 31, 30,
+        31, 31, 30, 31, 30, 31
+    ];
+
+    if (
+        month < 1 || month > 12 ||
+        day < 1 || day > daysInMonth[month - 1]
+    ) {
+        throw new Error('调查日期不是有效日期。');
+    }
+
+    return result;
+}
+
+function normalizeStringArray(value, label) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) {
+        throw new Error(`${label}必须为数组。`);
+    }
+
+    return [...new Set(
+        value.map(item => String(item ?? '').trim()).filter(Boolean)
+    )];
+}
+
+function normalizeOptionalText(value) {
+    return String(value ?? '').trim();
+}
+
+function normalizeOptionalNumber(value, label) {
+    if (value === undefined || value === null || value === '') return null;
+
+    const number = Number(value);
+    if (!Number.isFinite(number)) {
+        throw new Error(`${label}必须为有效数字。`);
+    }
+    return number;
+}
+
+async function validateTransect(transectRecordId) {
+    if (!transectRecordId) {
+        throw new Error('调查场次必须关联一条样线。');
+    }
+
+    const transect = await getRecord(STORE_NAMES.transects, transectRecordId);
+    if (!isActive(transect)) {
+        throw new Error('所选样线不存在或已删除，不能创建调查场次。');
+    }
+
+    return transect;
+}
+
+/**
+ * 为指定样线和日期分配永久场次编号。
+ * 计数器键包含样线 UUID 和日期，因此不同日期从 S01 开始。
+ * 计数器先递增并持久化，后续即使场次创建失败也不会回收编号。
+ */
+async function allocateSessionNumber(transectRecordId, surveyDate) {
+    const counterKey = `session_number:${transectRecordId}:${surveyDate}`;
+    const sequence = await nextCounter(counterKey, 0);
+    const sessionNumber = `S${String(sequence).padStart(2, '0')}`;
+    const reservationId = `${transectRecordId}|${surveyDate}|${sessionNumber}`;
+
+    await putRecord(STORE_NAMES.reservedSessionNumbers, {
+        reservation_id: reservationId,
+        transect_record_id: transectRecordId,
+        survey_date: surveyDate,
+        session_number: sessionNumber,
+        reserved_at: nowIso()
+    });
+
+    return sessionNumber;
+}
+
+async function getLatestSession(transectRecordId) {
+    const sessions = (await getAllRecords(STORE_NAMES.sessions))
+        .filter(item =>
+            item.transect_record_id === transectRecordId &&
+            isActive(item)
+        )
+        .sort((a, b) =>
+            String(b.survey_date || '').localeCompare(String(a.survey_date || '')) ||
+            String(b.updated_at || '').localeCompare(String(a.updated_at || ''))
+        );
+
+    return sessions[0] ?? null;
+}
+
+async function getDefaultSessionValues(transect) {
+    const previous = await getLatestSession(transect.transect_record_id);
+
+    if (previous) {
+        const values = {};
+        for (const field of SESSION_COPY_FIELDS) {
+            if (Object.prototype.hasOwnProperty.call(previous, field)) {
+                values[field] = cloneValue(previous[field]);
+            }
+        }
+        return values;
+    }
+
+    if (transect.task_id) {
+        const task = await getRecord(STORE_NAMES.tasks, transect.task_id);
+        if (isActive(task)) {
+            return {
+                observers: cloneValue(task.default_observers ?? []),
+                identifiers: cloneValue(task.default_identifiers ?? []),
+                recorder: String(task.default_recorder ?? '')
+            };
+        }
+    }
+
+    return {};
+}
+
+function makeSessionRecord(input, transect, sessionNumber, timestamp) {
+    const fieldConfig = input.field_config_snapshot !== undefined
+        ? input.field_config_snapshot
+        : transect.field_config ?? null;
+
+    return {
+        session_id: createId(),
+        transect_record_id: transect.transect_record_id,
+        transect_code_snapshot: transect.transect_code,
+        system_code_snapshot: transect.system_code,
+        session_number: sessionNumber,
+        survey_date: normalizeDate(input.survey_date ?? getBeijingDate()),
+        observers: normalizeStringArray(input.observers, '调查人员'),
+        identifiers: normalizeStringArray(input.identifiers, '鉴定人员'),
+        recorder: normalizeOptionalText(input.recorder),
+        weather: normalizeOptionalText(input.weather),
+        air_temperature: normalizeOptionalNumber(input.air_temperature, '气温'),
+        water_temperature: normalizeOptionalNumber(input.water_temperature, '水温'),
+        humidity: normalizeOptionalNumber(input.humidity, '湿度'),
+        ph: normalizeOptionalNumber(input.ph, 'pH'),
+        main_habitat: normalizeStringArray(input.main_habitat, '主要生境'),
+        disturbance_type: normalizeStringArray(input.disturbance_type, '人为干扰类型'),
+        disturbance_level: normalizeOptionalText(input.disturbance_level),
+        remark: normalizeOptionalText(input.remark),
+        field_config_snapshot: cloneValue(fieldConfig),
+        created_at: timestamp,
+        updated_at: timestamp,
+        deleted_at: null
+    };
+}
+
+/**
+ * 新建调查场次。
+ * 默认日期为北京时间当天。
+ * 默认人员优先沿用同一样线最近场次；没有历史场次时使用任务默认人员。
+ * 环境信息默认沿用同一样线最近场次。
+ */
+async function createSession(input = {}) {
+    const transect = await validateTransect(input.transect_record_id);
+    const surveyDate = normalizeDate(input.survey_date ?? getBeijingDate());
+    const defaults = await getDefaultSessionValues(transect);
+    const mergedInput = { ...defaults, ...input, survey_date: surveyDate };
+
+    const sessionNumber = await allocateSessionNumber(
+        transect.transect_record_id,
+        surveyDate
+    );
+
+    const timestamp = nowIso();
+    const session = makeSessionRecord(
+        mergedInput,
+        transect,
+        sessionNumber,
+        timestamp
+    );
+
+    const storeNames = transect.task_id
+        ? [STORE_NAMES.sessions, STORE_NAMES.tasks]
+        : [STORE_NAMES.sessions];
+
+    await runTransaction(storeNames, 'readwrite', transaction => {
+        transaction.objectStore(STORE_NAMES.sessions).add(session);
+
+        if (transect.task_id) {
+            const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+            const request = taskStore.get(transect.task_id);
+
+            request.onsuccess = () => {
+                const task = request.result;
+                if (!isActive(task)) {
+                    transaction.abort();
+                    return;
+                }
+
+                if (task.status !== '进行中') {
+                    task.status = '进行中';
+                    task.updated_at = timestamp;
+                    taskStore.put(task);
+                }
+            };
+        }
+
+        return session;
+    });
+
+    return session;
+}
+
+/** 读取单条场次。 */
+async function getSession(sessionId) {
+    return getRecord(STORE_NAMES.sessions, sessionId);
+}
+
+/** 查询场次，可按样线、日期筛选；默认只返回未删除场次。 */
+async function listSessions(options = {}) {
+    const {
+        transect_record_id,
+        survey_date,
+        includeDeleted = false
+    } = options;
+
+    const sessions = await getAllRecords(STORE_NAMES.sessions);
+
+    return sessions
+        .filter(item => includeDeleted || isActive(item))
+        .filter(item =>
+            transect_record_id === undefined ||
+            item.transect_record_id === transect_record_id
+        )
+        .filter(item =>
+            survey_date === undefined ||
+            item.survey_date === survey_date
+        )
+        .sort((a, b) =>
+            String(b.survey_date || '').localeCompare(String(a.survey_date || '')) ||
+            String(a.session_number || '').localeCompare(String(b.session_number || ''))
+        );
+}
+
+/**
+ * 修改场次。
+ * 日期或所属样线变化时重新分配场次编号，session_id 保持不变。
+ * 场次字段配置快照只在用户明确传入 field_config_snapshot 时修改。
+ *
+ * 动物记录的 event_id 需要在动物记录模块中统一重新编号；
+ * 本接口暂不直接改写动物记录，避免在该模块重复实现事件编号规则。
+ */
+async function updateSession(sessionId, changes = {}) {
+    const current = await getRecord(STORE_NAMES.sessions, sessionId);
+    if (!isActive(current)) return false;
+
+    const merged = { ...current };
+    for (const field of SESSION_EDITABLE_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(changes, field)) {
+            merged[field] = cloneValue(changes[field]);
+        }
+    }
+
+    const transect = await validateTransect(merged.transect_record_id);
+    merged.survey_date = normalizeDate(merged.survey_date);
+
+    const ownershipChanged =
+        merged.transect_record_id !== current.transect_record_id;
+    const dateChanged = merged.survey_date !== current.survey_date;
+
+    if (ownershipChanged || dateChanged) {
+        merged.session_number = await allocateSessionNumber(
+            merged.transect_record_id,
+            merged.survey_date
+        );
+        merged.transect_code_snapshot = transect.transect_code;
+        merged.system_code_snapshot = transect.system_code;
+    }
+
+    merged.observers = normalizeStringArray(merged.observers, '调查人员');
+    merged.identifiers = normalizeStringArray(merged.identifiers, '鉴定人员');
+    merged.recorder = normalizeOptionalText(merged.recorder);
+    merged.weather = normalizeOptionalText(merged.weather);
+    merged.air_temperature = normalizeOptionalNumber(merged.air_temperature, '气温');
+    merged.water_temperature = normalizeOptionalNumber(merged.water_temperature, '水温');
+    merged.humidity = normalizeOptionalNumber(merged.humidity, '湿度');
+    merged.ph = normalizeOptionalNumber(merged.ph, 'pH');
+    merged.main_habitat = normalizeStringArray(merged.main_habitat, '主要生境');
+    merged.disturbance_type = normalizeStringArray(merged.disturbance_type, '人为干扰类型');
+    merged.disturbance_level = normalizeOptionalText(merged.disturbance_level);
+    merged.remark = normalizeOptionalText(merged.remark);
+    merged.updated_at = nowIso();
+
+    return runTransaction(STORE_NAMES.sessions, 'readwrite', transaction => {
+        const store = transaction.objectStore(STORE_NAMES.sessions);
+        const request = store.get(sessionId);
+
+        return new Promise(resolve => {
+            request.onsuccess = () => {
+                const latest = request.result;
+                if (!isActive(latest)) {
+                    resolve(false);
+                    return;
+                }
+
+                store.put({ ...latest, ...merged });
+                resolve({ ...latest, ...merged });
+            };
+        });
+    });
+}
+
+/**
+ * 复制场次人员和环境信息。
+ * 日期默认北京时间当天；不复制场次编号、动物记录和草稿。
+ * 可从同一样线或其他样线的场次复制。
+ */
+async function copySession(sourceSessionId, options = {}) {
+    const source = await getRecord(STORE_NAMES.sessions, sourceSessionId);
+    if (!isActive(source)) {
+        throw new Error('来源场次不存在或已删除，无法复制。');
+    }
+
+    const targetTransectId = options.transect_record_id ??
+        source.transect_record_id;
+
+    const transect = await validateTransect(targetTransectId);
+    const values = {};
+
+    for (const field of SESSION_COPY_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(source, field)) {
+            values[field] = cloneValue(source[field]);
+        }
+    }
+
+    return createSession({
+        ...values,
+        transect_record_id: targetTransectId,
+        survey_date: options.survey_date ?? getBeijingDate(),
+        field_config_snapshot: options.field_config_snapshot ??
+            transect.field_config ?? source.field_config_snapshot
+    });
+}
+
+/**
+ * 软删除场次及其下属有效动物记录和草稿。
+ * 不删除编号保留信息，场次编号永久不回收。
+ */
+async function softDeleteSession(sessionId) {
+    const deletedAt = nowIso();
+    const storeNames = [
+        STORE_NAMES.sessions,
+        STORE_NAMES.animalRecords,
+        STORE_NAMES.drafts
+    ];
+
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const sessionRequest = sessionStore.get(sessionId);
+        const recordRequest = transaction.objectStore(STORE_NAMES.animalRecords).getAll();
+        const draftRequest = transaction.objectStore(STORE_NAMES.drafts).getAll();
+
+        return new Promise(resolve => {
+            let sessionLoaded = false;
+            let recordsLoaded = false;
+            let draftsLoaded = false;
+            let session;
+            let records = [];
+            let drafts = [];
+
+            const finish = () => {
+                if (!sessionLoaded || !recordsLoaded || !draftsLoaded) return;
+                if (!isActive(session)) {
+                    resolve(false);
+                    return;
+                }
+
+                session.deleted_at = deletedAt;
+                session.updated_at = deletedAt;
+                sessionStore.put(session);
+
+                let cascadedCount = 0;
+                const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+                for (const record of records) {
+                    if (record.session_id !== sessionId || !isActive(record)) continue;
+                    record.deleted_at = deletedAt;
+                    record.deleted_by_cascade = sessionId;
+                    recordStore.put(record);
+                    cascadedCount += 1;
+                }
+
+                const draftStore = transaction.objectStore(STORE_NAMES.drafts);
+                for (const draft of drafts) {
+                    if (draft.session_id !== sessionId || !isActive(draft)) continue;
+                    draft.deleted_at = deletedAt;
+                    draft.deleted_by_cascade = sessionId;
+                    draftStore.put(draft);
+                    cascadedCount += 1;
+                }
+
+                resolve({
+                    session_id: sessionId,
+                    deleted_at: deletedAt,
+                    cascaded_records: cascadedCount
+                });
+            };
+
+            sessionRequest.onsuccess = () => {
+                session = sessionRequest.result;
+                sessionLoaded = true;
+                finish();
+            };
+            recordRequest.onsuccess = () => {
+                records = recordRequest.result || [];
+                recordsLoaded = true;
+                finish();
+            };
+            draftRequest.onsuccess = () => {
+                drafts = draftRequest.result || [];
+                draftsLoaded = true;
+                finish();
+            };
+        });
+    });
+}
+
+/** 恢复场次及本次由该场次级联删除的动物记录和草稿。 */
+async function restoreSession(sessionId) {
+    const storeNames = [
+        STORE_NAMES.transects,
+        STORE_NAMES.sessions,
+        STORE_NAMES.animalRecords,
+        STORE_NAMES.drafts
+    ];
+
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const sessionRequest = sessionStore.get(sessionId);
+        const recordRequest = transaction.objectStore(STORE_NAMES.animalRecords).getAll();
+        const draftRequest = transaction.objectStore(STORE_NAMES.drafts).getAll();
+
+        return new Promise(resolve => {
+            let sessionLoaded = false;
+            let recordsLoaded = false;
+            let draftsLoaded = false;
+            let session;
+            let records = [];
+            let drafts = [];
+
+            const finish = () => {
+                if (!sessionLoaded || !recordsLoaded || !draftsLoaded) return;
+                if (!session?.deleted_at) {
+                    resolve(false);
+                    return;
+                }
+
+                const transectRequest = transaction.objectStore(STORE_NAMES.transects)
+                    .get(session.transect_record_id);
+
+                transectRequest.onsuccess = () => {
+                    if (!isActive(transectRequest.result)) {
+                        resolve(false);
+                        return;
+                    }
+
+                    session.deleted_at = null;
+                    session.updated_at = nowIso();
+                    sessionStore.put(session);
+
+                    let restoredCount = 0;
+                    const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+                    for (const record of records) {
+                        if (record.deleted_by_cascade === sessionId) {
+                            record.deleted_at = null;
+                            delete record.deleted_by_cascade;
+                            recordStore.put(record);
+                            restoredCount += 1;
+                        }
+                    }
+
+                    const draftStore = transaction.objectStore(STORE_NAMES.drafts);
+                    for (const draft of drafts) {
+                        if (draft.deleted_by_cascade === sessionId) {
+                            draft.deleted_at = null;
+                            delete draft.deleted_by_cascade;
+                            draftStore.put(draft);
+                            restoredCount += 1;
+                        }
+                    }
+
+                    resolve({
+                        session_id: sessionId,
+                        restored_records: restoredCount
+                    });
+                };
+            };
+
+            sessionRequest.onsuccess = () => {
+                session = sessionRequest.result;
+                sessionLoaded = true;
+                finish();
+            };
+            recordRequest.onsuccess = () => {
+                records = recordRequest.result || [];
+                recordsLoaded = true;
+                finish();
+            };
+            draftRequest.onsuccess = () => {
+                drafts = draftRequest.result || [];
+                draftsLoaded = true;
+                finish();
+            };
+        });
+    });
+}
+
+export {
+    getBeijingDate,
+    allocateSessionNumber,
+    createSession,
+    getSession,
+    listSessions,
+    updateSession,
+    copySession,
+    softDeleteSession,
+    restoreSession
+};
