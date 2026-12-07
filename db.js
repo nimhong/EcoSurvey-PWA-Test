@@ -12,7 +12,7 @@
  */
 
 const DB_NAME = 'EcoSurveyV2';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORE_NAMES = Object.freeze({
     meta: 'meta',
@@ -25,7 +25,8 @@ const STORE_NAMES = Object.freeze({
     settings: 'settings',
     counters: 'counters',
     reservedEventIds: 'reservedEventIds',
-    reservedSessionNumbers: 'reservedSessionNumbers'
+    reservedSessionNumbers: 'reservedSessionNumbers',
+    backupSnapshots: 'backupSnapshots'
 });
 
 let databasePromise = null;
@@ -113,6 +114,9 @@ function openDatabase() {
             createStore(db, transaction, STORE_NAMES.reservedSessionNumbers, { keyPath: 'reservation_id' }, [
                 { name: 'transect_date', keyPath: ['transect_record_id', 'survey_date'] }
             ]);
+
+            // 内部自动备份仓库，不参与普通业务数据导出，避免备份文件递归膨胀。
+            createStore(db, transaction, STORE_NAMES.backupSnapshots, { keyPath: 'snapshot_id' });
         };
 
         request.onsuccess = () => {
