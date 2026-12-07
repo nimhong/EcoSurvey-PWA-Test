@@ -50,41 +50,16 @@ function createIssue({
 }
 
 /**
- * 检查全库父子关联。
- *
- * 返回：
- * - checked_at：检查时间
- * - record_counts：各业务仓库记录数
- * - issue_count：异常数量
- * - issues：异常明细
- *
- * 注意：记录数包含软删除记录；检查结果仅用于诊断。
+ * 对传入的数据执行纯关联分析。
+ * 不访问数据库，也不修改传入的数据，便于使用独立测试数据验证。
  */
-async function checkDataIntegrity() {
-    const data = await runTransaction(
-        CHECK_STORES,
-        'readonly',
-        transaction => Promise.all(
-            CHECK_STORES.map(storeName =>
-                new Promise((resolve, reject) => {
-                    const request = transaction.objectStore(storeName).getAll();
-                    request.onsuccess = () => resolve(request.result || []);
-                    request.onerror = () => reject(
-                        request.error || new Error(`读取 ${storeName} 失败。`)
-                    );
-                })
-            )
-        )
-    );
-
-    const [
-        projects,
-        tasks,
-        transects,
-        sessions,
-        animalRecords,
-        drafts
-    ] = data;
+function analyzeDataIntegrity(data = {}) {
+    const projects = data.projects || [];
+    const tasks = data.tasks || [];
+    const transects = data.transects || [];
+    const sessions = data.sessions || [];
+    const animalRecords = data.animalRecords || [];
+    const drafts = data.drafts || [];
 
     const projectIds = new Set(projects.map(item => item.project_id));
     const taskIds = new Set(tasks.map(item => item.task_id));
@@ -173,6 +148,47 @@ async function checkDataIntegrity() {
     };
 }
 
+/**
+ * 从正式数据库读取一致快照，再交由纯分析函数检查。
+ * 数据库事务为 readonly，不写入任何对象仓库。
+ */
+async function checkDataIntegrity() {
+    const data = await runTransaction(
+        CHECK_STORES,
+        'readonly',
+        transaction => Promise.all(
+            CHECK_STORES.map(storeName =>
+                new Promise((resolve, reject) => {
+                    const request = transaction.objectStore(storeName).getAll();
+                    request.onsuccess = () => resolve(request.result || []);
+                    request.onerror = () => reject(
+                        request.error || new Error(`读取 ${storeName} 失败。`)
+                    );
+                })
+            )
+        )
+    );
+
+    const [
+        projects,
+        tasks,
+        transects,
+        sessions,
+        animalRecords,
+        drafts
+    ] = data;
+
+    return analyzeDataIntegrity({
+        projects,
+        tasks,
+        transects,
+        sessions,
+        animalRecords,
+        drafts
+    });
+}
+
 export {
+    analyzeDataIntegrity,
     checkDataIntegrity
 };
