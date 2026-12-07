@@ -169,6 +169,13 @@ async function createTransect(input = {}) {
     });
 
     const timestamp = nowIso();
+    let inheritedFieldConfig = null;
+
+    if (input.field_config === undefined && taskId) {
+        const task = await getRecord(STORE_NAMES.tasks, taskId);
+        inheritedFieldConfig = cloneValue(task?.field_config ?? null);
+    }
+
     const transect = {
         transect_record_id: createId(),
         system_code: await generateSystemCode(),
@@ -178,7 +185,7 @@ async function createTransect(input = {}) {
         transect_name: normalizeOptionalText(input.transect_name),
         remark: normalizeOptionalText(input.remark),
         sort_order: Number.isFinite(input.sort_order) ? input.sort_order : 0,
-        field_config: cloneValue(input.field_config ?? null),
+        field_config: cloneValue(input.field_config ?? inheritedFieldConfig),
         created_at: timestamp,
         updated_at: timestamp,
         deleted_at: null
