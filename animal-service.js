@@ -1,0 +1,441 @@
+/**
+ * EcoSurvey V2 - 动物记录业务服务
+ *
+ * 每条动物记录必须归属一个有效调查场次。
+ * 一条记录对应一个调查对象，不进行物种自动识别或名称标准化。
+ *
+ * 事件编号格式：YYMMDD-TXXXX-SXX-EXXX
+ * - YYMMDD：所属场次调查日期
+ * - TXXXX：所属场次保存的样线系统识别码
+ * - SXX：所属场次编号
+ * - EXXX：当前场次内递增的事件序号
+ *
+ * event_id 永久保留。删除记录或移动记录后，旧编号不回收。
+ * 移动到其他场次时，保留 record_id，重新分配 event_id。
+ */
+
+import {
+    STORE_NAMES,
+    runTransaction,
+    getRecord,
+    getAllRecords,
+    reserveEventId
+} from './db.js';
+import { nextCounter } from './db.js';
+
+const ANIMAL_GROUPS = Object.freeze([
+    '鸟类',
+    '哺乳类',
+    '爬行类',
+    '两栖类'
+]);
+
+const COUNT_FIELDS = Object.freeze([
+    'total_count',
+    'male_count',
+    'female_count',
+    'adult_count',
+    'subadult_count',
+    'juvenile_count',
+    'tadpole_count',
+    'egg_count'
+]);
+
+const ANIMAL_EDITABLE_FIELDS = Object.freeze([
+    'session_id',
+    'animal_group',
+    'subject',
+    ...COUNT_FIELDS,
+    'perpendicular_distance_m',
+    'local_habitat',
+    'behavior_type',
+    'evidence_type',
+    'remark'
+]);
+
+function nowIso() {
+    return new Date().toISOString();
+}
+
+function createId() {
+    if (!globalThis.crypto?.randomUUID) {
+        throw new Error('当前浏览器不支持安全 UUID 生成，无法创建动物记录。');
+    }
+    return globalThis.crypto.randomUUID();
+}
+
+function cloneValue(value) {
+    if (value === undefined) return undefined;
+    return structuredClone(value);
+}
+
+function isActive(record) {
+    return Boolean(record && !record.deleted_at);
+}
+
+function requiredText(value, label) {
+    const result = String(value ?? '').trim();
+    if (!result) throw new Error(`${label}不能为空。`);
+    return result;
+}
+
+function normalizeOptionalText(value) {
+    return String(value ?? '').trim();
+}
+
+function normalizeOptionalCount(value, label) {
+    if (value === undefined || value === null || value === '') return null;
+
+    const number = Number(value);
+    if (!Number.isInteger(number) || number < 0) {
+        throw new Error(`${label}必须为非负整数。`);
+    }
+    return number;
+}
+
+function normalizeStringArray(value, label) {
+    if (value === undefined || value === null) return [];
+    if (!Array.isArray(value)) {
+        throw new Error(`${label}必须为数组。`);
+    }
+
+    return [...new Set(
+        value.map(item => String(item ?? '').trim()).filter(Boolean)
+    )];
+}
+
+function normalizeAnimalGroup(value) {
+    const group = requiredText(value, '动物类群');
+    if (!ANIMAL_GROUPS.includes(group)) {
+        throw new Error('动物类群只能选择：鸟类、哺乳类、爬行类或两栖类。');
+    }
+    return group;
+}
+
+/**
+ * 数量校验：
+ * 1. 性别数量之和不超过总数（相关字段均填写时）。
+ * 2. 年龄数量之和不超过总数（相关字段均填写时）。
+ * 3. total_count 为空时不进行分类数量比较。
+ * 4. 蝌蚪数和卵数不参与年龄数量之和。
+ * 5. 性别、年龄分别校验，分类数量不要求等于总数。
+ */
+function validateCounts(record) {
+    const total = record.total_count;
+
+    if (total !== null && total !== undefined) {
+        const sexValues = [record.male_count, record.female_count];
+        if (sexValues.every(value => value !== null && value !== undefined)) {
+            if (sexValues[0] + sexValues[1] > total) {
+                throw new Error('雄性数量与雌性数量之和不能超过个体总数。');
+            }
+        }
+
+        const ageValues = [
+            record.adult_count,
+            record.subadult_count,
+            record.juvenile_count
+        ];
+        if (ageValues.every(value => value !== null && value !== undefined)) {
+            if (ageValues.reduce((sum, value) => sum + value, 0) > total) {
+                throw new Error('成体、亚成体和幼体数量之和不能超过个体总数。');
+            }
+        }
+    }
+}
+
+async function validateSession(sessionId) {
+    if (!sessionId) {
+        throw new Error('动物记录必须归属一个调查场次。');
+    }
+
+    const session = await getRecord(STORE_NAMES.sessions, sessionId);
+    if (!isActive(session)) {
+        throw new Error('所选调查场次不存在或已删除，不能保存动物记录。');
+    }
+
+    if (
+        !session.survey_date ||
+        !session.system_code_snapshot ||
+        !session.session_number
+    ) {
+        throw new Error('调查场次缺少日期、样线系统识别码或场次编号，无法生成事件编号。');
+    }
+
+    return session;
+}
+
+function makeEventId(session, sequence) {
+    const datePart = String(session.survey_date).replaceAll('-', '').slice(2);
+    const systemCode = requiredText(session.system_code_snapshot, '样线系统识别码');
+    const sessionNumber = requiredText(session.session_number, '场次编号');
+
+    return `${datePart}-${systemCode}-${sessionNumber}-E${String(sequence).padStart(3, '0')}`;
+}
+
+/** 为指定场次分配一个新事件编号，并永久保留。 */
+async function allocateEventId(session) {
+    const counterKey = `event_number:${session.session_id}`;
+    const sequence = await nextCounter(counterKey, 0);
+    const eventId = makeEventId(session, sequence);
+
+    await reserveEventId(eventId);
+    return eventId;
+}
+
+function normalizeAnimalRecord(input, sessionId) {
+    const record = {
+        session_id: sessionId,
+        record_type: 'animal_event',
+        animal_group: normalizeAnimalGroup(input.animal_group),
+        subject: normalizeOptionalText(input.subject),
+        total_count: normalizeOptionalCount(input.total_count, '个体总数'),
+        male_count: normalizeOptionalCount(input.male_count, '雄性数量'),
+        female_count: normalizeOptionalCount(input.female_count, '雌性数量'),
+        adult_count: normalizeOptionalCount(input.adult_count, '成体数量'),
+        subadult_count: normalizeOptionalCount(input.subadult_count, '亚成体数量'),
+        juvenile_count: normalizeOptionalCount(input.juvenile_count, '幼体数量'),
+        tadpole_count: normalizeOptionalCount(input.tadpole_count, '蝌蚪数量'),
+        egg_count: normalizeOptionalCount(input.egg_count, '卵数量'),
+        perpendicular_distance_m: normalizeOptionalCount(
+            input.perpendicular_distance_m,
+            '截距'
+        ),
+        local_habitat: normalizeOptionalText(input.local_habitat),
+        behavior_type: normalizeStringArray(input.behavior_type, '行为类型'),
+        evidence_type: normalizeStringArray(input.evidence_type, '证据类型'),
+        remark: normalizeOptionalText(input.remark)
+    };
+
+    validateCounts(record);
+    return record;
+}
+
+/** 新增动物调查事件。 */
+async function createAnimalRecord(input = {}) {
+    const session = await validateSession(input.session_id);
+    const normalized = normalizeAnimalRecord(input, session.session_id);
+    const recordId = createId();
+    const eventId = await allocateEventId(session);
+    const timestamp = nowIso();
+
+    const record = {
+        record_id: recordId,
+        event_id: eventId,
+        ...normalized,
+        created_at: timestamp,
+        updated_at: timestamp,
+        deleted_at: null
+    };
+
+    await runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
+        transaction.objectStore(STORE_NAMES.animalRecords).add(record);
+        return record;
+    });
+
+    // 将正式记录保存成功作为清除对应草稿的前提。
+    return record;
+}
+
+/** 读取单条动物记录。 */
+async function getAnimalRecord(recordId) {
+    return getRecord(STORE_NAMES.animalRecords, recordId);
+}
+
+/** 查询动物记录，可按场次、类群筛选。 */
+async function listAnimalRecords(options = {}) {
+    const {
+        session_id,
+        animal_group,
+        includeDeleted = false
+    } = options;
+
+    const records = await getAllRecords(STORE_NAMES.animalRecords);
+
+    return records
+        .filter(item => includeDeleted || isActive(item))
+        .filter(item => session_id === undefined || item.session_id === session_id)
+        .filter(item => animal_group === undefined || item.animal_group === animal_group)
+        .sort((a, b) =>
+            String(a.event_id || '').localeCompare(String(b.event_id || ''))
+        );
+}
+
+/**
+ * 修改动物记录。
+ * 修改字段不改变 record_id 和 event_id。
+ * 更改所属场次时保留 record_id，但为新场次分配新事件编号。
+ * animal_group 改变时不自动清除其他字段，仍执行数量校验。
+ */
+async function updateAnimalRecord(recordId, changes = {}) {
+    const current = await getRecord(STORE_NAMES.animalRecords, recordId);
+    if (!isActive(current)) return false;
+
+    const merged = { ...current };
+    for (const field of ANIMAL_EDITABLE_FIELDS) {
+        if (Object.prototype.hasOwnProperty.call(changes, field)) {
+            merged[field] = cloneValue(changes[field]);
+        }
+    }
+
+    const targetSession = await validateSession(merged.session_id);
+    const normalized = normalizeAnimalRecord(merged, targetSession.session_id);
+    const sessionChanged = targetSession.session_id !== current.session_id;
+
+    let nextEventId = current.event_id;
+    if (sessionChanged) {
+        nextEventId = await allocateEventId(targetSession);
+    }
+
+    const updated = {
+        ...current,
+        ...normalized,
+        event_id: nextEventId,
+        updated_at: nowIso()
+    };
+
+    return runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
+        const store = transaction.objectStore(STORE_NAMES.animalRecords);
+        const request = store.get(recordId);
+
+        return new Promise(resolve => {
+            request.onsuccess = () => {
+                const latest = request.result;
+                if (!isActive(latest)) {
+                    resolve(false);
+                    return;
+                }
+
+                store.put({ ...latest, ...updated });
+                resolve({ ...latest, ...updated });
+            };
+        });
+    });
+}
+
+/**
+ * 重新分配某场次下全部有效动物记录的事件编号。
+ * 供场次日期或所属样线变化后调用。
+ * 原 event_id 已在 reservedEventIds 中保留，不会回收。
+ */
+async function reassignSessionEventIds(sessionId) {
+    const session = await validateSession(sessionId);
+    const records = (await getAllRecords(STORE_NAMES.animalRecords))
+        .filter(item => item.session_id === sessionId && isActive(item))
+        .sort((a, b) =>
+            String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+            String(a.record_id).localeCompare(String(b.record_id))
+        );
+
+    const assignments = [];
+    for (const record of records) {
+        assignments.push({
+            record_id: record.record_id,
+            old_event_id: record.event_id,
+            new_event_id: await allocateEventId(session)
+        });
+    }
+
+    await runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
+        const store = transaction.objectStore(STORE_NAMES.animalRecords);
+        const requests = assignments.map(item => store.get(item.record_id));
+
+        return new Promise(resolve => {
+            let remaining = requests.length;
+            if (remaining === 0) {
+                resolve([]);
+                return;
+            }
+
+            const updatedRecords = [];
+            requests.forEach((request, index) => {
+                request.onsuccess = () => {
+                    const latest = request.result;
+                    const assignment = assignments[index];
+
+                    if (isActive(latest) && latest.session_id === sessionId) {
+                        latest.event_id = assignment.new_event_id;
+                        latest.updated_at = nowIso();
+                        store.put(latest);
+                        updatedRecords.push({
+                            record_id: latest.record_id,
+                            old_event_id: assignment.old_event_id,
+                            new_event_id: assignment.new_event_id
+                        });
+                    }
+
+                    remaining -= 1;
+                    if (remaining === 0) resolve(updatedRecords);
+                };
+            });
+        });
+    });
+
+    return assignments;
+}
+
+/** 软删除单条动物记录。事件编号永久保留。 */
+async function softDeleteAnimalRecord(recordId) {
+    const timestamp = nowIso();
+
+    return runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
+        const store = transaction.objectStore(STORE_NAMES.animalRecords);
+        const request = store.get(recordId);
+
+        return new Promise(resolve => {
+            request.onsuccess = () => {
+                const record = request.result;
+                if (!isActive(record)) {
+                    resolve(false);
+                    return;
+                }
+
+                record.deleted_at = timestamp;
+                record.updated_at = timestamp;
+                store.put(record);
+                resolve(record);
+            };
+        });
+    });
+}
+
+/** 恢复单条动物记录；所属场次仍须有效。 */
+async function restoreAnimalRecord(recordId) {
+    const current = await getRecord(STORE_NAMES.animalRecords, recordId);
+    if (!current?.deleted_at) return false;
+
+    await validateSession(current.session_id);
+
+    return runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
+        const store = transaction.objectStore(STORE_NAMES.animalRecords);
+        const request = store.get(recordId);
+
+        return new Promise(resolve => {
+            request.onsuccess = () => {
+                const record = request.result;
+                if (!record?.deleted_at) {
+                    resolve(false);
+                    return;
+                }
+
+                record.deleted_at = null;
+                delete record.deleted_by_cascade;
+                record.updated_at = nowIso();
+                store.put(record);
+                resolve(record);
+            };
+        });
+    });
+}
+
+export {
+    ANIMAL_GROUPS,
+    COUNT_FIELDS,
+    createAnimalRecord,
+    getAnimalRecord,
+    listAnimalRecords,
+    updateAnimalRecord,
+    reassignSessionEventIds,
+    softDeleteAnimalRecord,
+    restoreAnimalRecord
+};
