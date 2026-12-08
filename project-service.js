@@ -285,7 +285,6 @@ async function restoreProject(projectId) {
     return runTransaction(storeNames, 'readwrite', transaction => {
         const projectStore = transaction.objectStore(STORE_NAMES.projects);
         const projectRequest = projectStore.get(projectId);
-
         const requests = {
             tasks: transaction.objectStore(STORE_NAMES.tasks).getAll(),
             transects: transaction.objectStore(STORE_NAMES.transects).getAll(),
@@ -305,25 +304,55 @@ async function restoreProject(projectId) {
                 finished = true;
 
                 const project = results.project;
-                if (!project || !project.deleted_at) {
+                if (!project?.deleted_at) {
                     resolve(false);
                     return;
                 }
+
+                // 只恢复级联标记属于本项目、且外键链完整的后代。
+                const tasks = results.tasks.filter(record =>
+                    record.deleted_by_cascade === projectId &&
+                    record.project_id === projectId
+                );
+                const taskIds = new Set(tasks.map(record => record.task_id));
+
+                const transects = results.transects.filter(record =>
+                    record.deleted_by_cascade === projectId &&
+                    taskIds.has(record.task_id)
+                );
+                const transectIds = new Set(
+                    transects.map(record => record.transect_record_id)
+                );
+
+                const sessions = results.sessions.filter(record =>
+                    record.deleted_by_cascade === projectId &&
+                    transectIds.has(record.transect_record_id)
+                );
+                const sessionIds = new Set(sessions.map(record => record.session_id));
+
+                const animalRecords = results.animalRecords.filter(record =>
+                    record.deleted_by_cascade === projectId &&
+                    sessionIds.has(record.session_id)
+                );
+                const drafts = results.drafts.filter(record =>
+                    record.deleted_by_cascade === projectId &&
+                    sessionIds.has(record.session_id)
+                );
 
                 project.deleted_at = null;
                 project.updated_at = nowIso();
                 projectStore.put(project);
 
-                const childStores = [
-                    [STORE_NAMES.tasks, results.tasks],
-                    [STORE_NAMES.transects, results.transects],
-                    [STORE_NAMES.sessions, results.sessions],
-                    [STORE_NAMES.animalRecords, results.animalRecords],
-                    [STORE_NAMES.drafts, results.drafts]
+                const groups = [
+                    [STORE_NAMES.tasks, tasks],
+                    [STORE_NAMES.transects, transects],
+                    [STORE_NAMES.sessions, sessions],
+                    [STORE_NAMES.animalRecords, animalRecords],
+                    [STORE_NAMES.drafts, drafts]
                 ];
 
                 let restoredCount = 0;
-                for (const [storeName, records] of childStores) {
+                for (const [storeName, records] of groups) {
                     const store = transaction.objectStore(storeName);
                     for (const record of records) {
                         if (applyCascadeRestore(record, projectId)) {
@@ -343,18 +372,10 @@ async function restoreProject(projectId) {
                 results.project = projectRequest.result;
                 completeOne();
             };
-
-            projectRequest.onerror = () => {
-                // 请求错误会使事务失败，由 runTransaction 统一返回错误。
-            };
-
             for (const [name, request] of Object.entries(requests)) {
                 request.onsuccess = () => {
                     results[name] = request.result || [];
                     completeOne();
-                };
-                request.onerror = () => {
-                    // 请求错误会使事务失败，由 runTransaction 统一返回错误。
                 };
             }
         });
