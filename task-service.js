@@ -275,68 +275,128 @@ async function updateTask(taskId, changes = {}) {
  * 不传该属性时沿用源任务所属项目。
  */
 async function copyTask(sourceTaskId, options = {}) {
-    const source = await getRecord(STORE_NAMES.tasks, sourceTaskId);
-    if (!isActive(source)) {
-        throw new Error('源调查任务不存在或已删除，无法复制。');
-    }
-
-    const targetProjectId = Object.prototype.hasOwnProperty.call(options, 'project_id')
-        ? options.project_id
-        : source.project_id;
-
-    const validProjectId = await validateProject(targetProjectId);
-    const sourceTransects = (await getAllRecords(STORE_NAMES.transects))
-        .filter(item => item.task_id === sourceTaskId && isActive(item))
-        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0));
-
     const timestamp = nowIso();
-    const newTask = makeTaskRecord({
-        ...source,
-        project_id: validProjectId,
-        task_name: options.task_name ?? `${source.task_name}（副本）`,
-        status: '未开始',
-        planned_start_date: source.planned_start_date ?? null,
-        planned_end_date: source.planned_end_date ?? null,
-        default_observers: source.default_observers ?? [],
-        default_identifiers: source.default_identifiers ?? [],
-        default_recorder: source.default_recorder ?? '',
-        remark: source.remark ?? '',
-        field_config: source.field_config ?? null,
-        sort_order: source.sort_order ?? 0
-    }, timestamp);
+    const storeNames = [
+        STORE_NAMES.projects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.transects,
+        STORE_NAMES.counters
+    ];
 
-    const newTransects = [];
-    for (const sourceTransect of sourceTransects) {
-        const sequence = await nextCounter('transect_system_code', 0);
-        const transect = {
-            transect_record_id: createId(),
-            task_id: newTask.task_id,
-            system_code: `T${String(sequence).padStart(4, '0')}`,
-            created_at: timestamp,
-            updated_at: timestamp,
-            deleted_at: null
-        };
-
-        for (const field of TRANSECT_COPY_FIELDS) {
-            if (Object.prototype.hasOwnProperty.call(sourceTransect, field)) {
-                transect[field] = cloneValue(sourceTransect[field]);
-            }
-        }
-
-        newTransects.push(transect);
-    }
-
-    const storeNames = [STORE_NAMES.tasks, STORE_NAMES.transects];
     return runTransaction(storeNames, 'readwrite', transaction => {
-        transaction.objectStore(STORE_NAMES.tasks).add(newTask);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
+        const taskStore = transaction.objectStore(STORE_NAMES.tasks);
         const transectStore = transaction.objectStore(STORE_NAMES.transects);
-        for (const transect of newTransects) {
-            transectStore.add(transect);
-        }
-        return {
-            task: newTask,
-            transects: newTransects
-        };
+        const counterStore = transaction.objectStore(STORE_NAMES.counters);
+
+        const sourceRequest = taskStore.get(sourceTaskId);
+        const transectsRequest = transectStore.getAll();
+
+        return new Promise((resolve, reject) => {
+            let source;
+            let allTransects;
+            let sourceLoaded = false;
+            let transectsLoaded = false;
+
+            const finish = () => {
+                if (!sourceLoaded || !transectsLoaded) return;
+                if (!isActive(source)) {
+                    reject(new Error('源调查任务不存在或已删除，无法复制。'));
+                    return;
+                }
+
+                const targetProjectId = Object.prototype.hasOwnProperty.call(options, 'project_id')
+                    ? options.project_id
+                    : source.project_id;
+                const createCopy = () => {
+                    const sourceTransects = allTransects
+                        .filter(item => item.task_id === sourceTaskId && isActive(item))
+                        .sort((a, b) =>
+                            (a.sort_order ?? 0) - (b.sort_order ?? 0)
+                        );
+
+                    const newTask = makeTaskRecord({
+                        ...source,
+                        project_id: targetProjectId ?? null,
+                        task_name: options.task_name ?? `${source.task_name}（副本）`,
+                        status: '未开始',
+                        planned_start_date: source.planned_start_date ?? null,
+                        planned_end_date: source.planned_end_date ?? null,
+                        default_observers: source.default_observers ?? [],
+                        default_identifiers: source.default_identifiers ?? [],
+                        default_recorder: source.default_recorder ?? '',
+                        remark: source.remark ?? '',
+                        field_config: source.field_config ?? null,
+                        sort_order: source.sort_order ?? 0
+                    }, timestamp);
+
+                    const counterRequest = counterStore.get('transect_system_code');
+                    counterRequest.onsuccess = () => {
+                        let sequence = counterRequest.result?.value ?? 0;
+                        const newTransects = [];
+
+                        for (const sourceTransect of sourceTransects) {
+                            let systemCode;
+                            do {
+                                sequence += 1;
+                                systemCode = `T${String(sequence).padStart(4, '0')}`;
+                            } while (allTransects.some(item => item.system_code === systemCode));
+
+                            const transect = {
+                                transect_record_id: createId(),
+                                task_id: newTask.task_id,
+                                system_code: systemCode,
+                                created_at: timestamp,
+                                updated_at: timestamp,
+                                deleted_at: null
+                            };
+
+                            for (const field of TRANSECT_COPY_FIELDS) {
+                                if (Object.prototype.hasOwnProperty.call(sourceTransect, field)) {
+                                    transect[field] = cloneValue(sourceTransect[field]);
+                                }
+                            }
+                            newTransects.push(transect);
+                        }
+
+                        taskStore.add(newTask);
+                        for (const transect of newTransects) {
+                            transectStore.add(transect);
+                        }
+                        if (newTransects.length > 0) {
+                            counterStore.put({ key: 'transect_system_code', value: sequence });
+                        }
+
+                        resolve({ task: newTask, transects: newTransects });
+                    };
+                };
+
+                if (targetProjectId === null || targetProjectId === undefined || targetProjectId === '') {
+                    createCopy();
+                    return;
+                }
+
+                const projectRequest = projectStore.get(targetProjectId);
+                projectRequest.onsuccess = () => {
+                    if (!isActive(projectRequest.result)) {
+                        reject(new Error('目标项目不存在或已删除，无法复制调查任务。'));
+                        return;
+                    }
+                    createCopy();
+                };
+            };
+
+            sourceRequest.onsuccess = () => {
+                source = sourceRequest.result;
+                sourceLoaded = true;
+                finish();
+            };
+            transectsRequest.onsuccess = () => {
+                allTransects = transectsRequest.result || [];
+                transectsLoaded = true;
+                finish();
+            };
+        });
     });
 }
 
