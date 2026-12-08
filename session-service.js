@@ -257,6 +257,7 @@ async function createSession(input = {}) {
     const defaults = await getDefaultSessionValues(transect);
     const mergedInput = { ...defaults, ...input, survey_date: surveyDate };
 
+    // 场次编号永久保留；若后续创建失败，允许产生编号空号。
     const sessionNumber = await allocateSessionNumber(
         transect.transect_record_id,
         surveyDate
@@ -270,31 +271,75 @@ async function createSession(input = {}) {
         timestamp
     );
 
-    const storeNames = transect.task_id
-        ? [STORE_NAMES.sessions, STORE_NAMES.tasks]
-        : [STORE_NAMES.sessions];
+    const storeNames = [
+        STORE_NAMES.sessions,
+        STORE_NAMES.transects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.projects
+    ];
 
     await runTransaction(storeNames, 'readwrite', transaction => {
-        transaction.objectStore(STORE_NAMES.sessions).add(session);
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
 
-        if (transect.task_id) {
-            const taskStore = transaction.objectStore(STORE_NAMES.tasks);
-            const request = taskStore.get(transect.task_id);
+        const transectRequest = transectStore.get(session.transect_record_id);
 
-            request.onsuccess = () => {
-                const task = request.result;
+        transectRequest.onsuccess = () => {
+            const latestTransect = transectRequest.result;
+            if (!isActive(latestTransect)) {
+                transaction.abort();
+                return;
+            }
+
+            const saveSession = () => {
+                // 使用事务内最新样线快照，避免父级检查后使用过期信息。
+                session.transect_code_snapshot = latestTransect.transect_code;
+                session.system_code_snapshot = latestTransect.system_code;
+                session.field_config_snapshot =
+                    mergedInput.field_config_snapshot !== undefined
+                        ? cloneValue(mergedInput.field_config_snapshot)
+                        : cloneValue(latestTransect.field_config ?? null);
+
+                sessionStore.add(session);
+            };
+
+            if (!latestTransect.task_id) {
+                saveSession();
+                return;
+            }
+
+            const taskRequest = taskStore.get(latestTransect.task_id);
+            taskRequest.onsuccess = () => {
+                const task = taskRequest.result;
                 if (!isActive(task)) {
                     transaction.abort();
                     return;
                 }
 
-                if (task.status !== '进行中') {
+                const saveAfterProjectCheck = () => {
                     task.status = '进行中';
                     task.updated_at = timestamp;
                     taskStore.put(task);
+                    saveSession();
+                };
+
+                if (!task.project_id) {
+                    saveAfterProjectCheck();
+                    return;
                 }
+
+                const projectRequest = projectStore.get(task.project_id);
+                projectRequest.onsuccess = () => {
+                    if (!isActive(projectRequest.result)) {
+                        transaction.abort();
+                        return;
+                    }
+                    saveAfterProjectCheck();
+                };
             };
-        }
+        };
 
         return session;
     });
