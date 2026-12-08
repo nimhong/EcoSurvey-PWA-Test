@@ -401,8 +401,7 @@ async function updateSession(sessionId, changes = {}) {
             let latest;
             let targetTransect;
 
-            const fail = message => {
-                reject(new Error(message));
+            const fail = () => {
                 try { transaction.abort(); } catch (_) {}
             };
 
@@ -414,7 +413,7 @@ async function updateSession(sessionId, changes = {}) {
                     return;
                 }
                 if (!isActive(targetTransect)) {
-                    fail('所选样线不存在或已删除，不能修改调查场次。');
+                    fail();
                     return;
                 }
 
