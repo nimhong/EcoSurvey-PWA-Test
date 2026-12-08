@@ -169,13 +169,6 @@ async function createTransect(input = {}) {
     });
 
     const timestamp = nowIso();
-    let inheritedFieldConfig = null;
-
-    if (input.field_config === undefined && taskId) {
-        const task = await getRecord(STORE_NAMES.tasks, taskId);
-        inheritedFieldConfig = cloneValue(task?.field_config ?? null);
-    }
-
     const transect = {
         transect_record_id: createId(),
         system_code: await generateSystemCode(),
@@ -185,44 +178,94 @@ async function createTransect(input = {}) {
         transect_name: normalizeOptionalText(input.transect_name),
         remark: normalizeOptionalText(input.remark),
         sort_order: Number.isFinite(input.sort_order) ? input.sort_order : 0,
-        field_config: cloneValue(input.field_config ?? inheritedFieldConfig),
+        field_config: cloneValue(input.field_config ?? null),
         created_at: timestamp,
         updated_at: timestamp,
         deleted_at: null
     };
 
-    const storeNames = taskId
-        ? [STORE_NAMES.transects, STORE_NAMES.tasks]
-        : [STORE_NAMES.transects];
+    const storeNames = [
+        STORE_NAMES.transects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.projects
+    ];
 
     await runTransaction(storeNames, 'readwrite', transaction => {
         const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
         const allRequest = transectStore.getAll();
 
-        allRequest.onsuccess = () => {
-            if (hasTransectCodeConflict(allRequest.result, transectCode, taskId)) {
-                transaction.abort();
-                return;
-            }
+        return new Promise((resolve, reject) => {
+            let allTransects;
+            let allLoaded = false;
+            let parentLoaded = !taskId;
+            let targetTask = null;
+            let finished = false;
 
-            transectStore.add(transect);
-        };
+            const tryCreate = () => {
+                if (finished || !allLoaded || !parentLoaded) return;
 
-        if (taskId) {
-            const taskStore = transaction.objectStore(STORE_NAMES.tasks);
-            const request = taskStore.get(taskId);
-            request.onsuccess = () => {
-                const task = request.result;
-                if (!isActive(task)) {
-                    transaction.abort();
+                if (hasTransectCodeConflict(allTransects, transectCode, taskId)) {
+                    finished = true;
+                    try { transaction.abort(); } catch (_) {}
                     return;
                 }
-                task.status = '进行中';
-                task.updated_at = timestamp;
-                taskStore.put(task);
+
+                if (taskId) {
+                    if (!isActive(targetTask)) {
+                        finished = true;
+                        try { transaction.abort(); } catch (_) {}
+                        return;
+                    }
+                    if (input.field_config === undefined) {
+                        transect.field_config = cloneValue(targetTask.field_config ?? null);
+                    }
+                    targetTask.status = '进行中';
+                    targetTask.updated_at = timestamp;
+                    taskStore.put(targetTask);
+                }
+
+                finished = true;
+                transectStore.add(transect);
+                resolve(transect);
             };
-        }
-        return transect;
+
+            allRequest.onsuccess = () => {
+                allTransects = allRequest.result || [];
+                allLoaded = true;
+                tryCreate();
+            };
+
+            if (taskId) {
+                const taskRequest = taskStore.get(taskId);
+                taskRequest.onsuccess = () => {
+                    targetTask = taskRequest.result;
+                    if (!isActive(targetTask)) {
+                        finished = true;
+                        try { transaction.abort(); } catch (_) {}
+                        return;
+                    }
+
+                    if (!targetTask.project_id) {
+                        parentLoaded = true;
+                        tryCreate();
+                        return;
+                    }
+
+                    const projectRequest = projectStore.get(targetTask.project_id);
+                    projectRequest.onsuccess = () => {
+                        if (!isActive(projectRequest.result)) {
+                            finished = true;
+                            try { transaction.abort(); } catch (_) {}
+                            return;
+                        }
+                        parentLoaded = true;
+                        tryCreate();
+                    };
+                };
+            }
+        });
     });
 
     return transect;
