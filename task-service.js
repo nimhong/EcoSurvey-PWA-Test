@@ -212,8 +212,7 @@ async function updateTask(taskId, changes = {}) {
 
             return new Promise((resolve, reject) => {
                 const fail = error => {
-                    if (error) reject(error);
-                    try { transaction.abort(); } catch (_) {}
+                    reject(error);
                 };
 
                 taskRequest.onsuccess = () => {
