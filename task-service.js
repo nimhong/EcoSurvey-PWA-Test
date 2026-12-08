@@ -210,29 +210,36 @@ async function updateTask(taskId, changes = {}) {
             const projectStore = transaction.objectStore(STORE_NAMES.projects);
             const taskRequest = taskStore.get(taskId);
 
-            taskRequest.onsuccess = () => {
-                const latest = taskRequest.result;
-                if (!isActive(latest)) return;
-
-                const saveTask = () => {
-                    taskStore.put({ ...latest, ...merged });
-                };
-
-                if (!merged.project_id) {
-                    saveTask();
-                    return;
-                }
-
-                const projectRequest = projectStore.get(merged.project_id);
-                projectRequest.onsuccess = () => {
-                    if (!isActive(projectRequest.result)) {
-                        // 中止事务，确保项目失效时任务不会被写入。
-                        transaction.abort();
+            return new Promise(resolve => {
+                taskRequest.onsuccess = () => {
+                    const latest = taskRequest.result;
+                    if (!isActive(latest)) {
+                        resolve(false);
                         return;
                     }
-                    saveTask();
+
+                    const saveTask = () => {
+                        const updated = { ...latest, ...merged };
+                        taskStore.put(updated);
+                        resolve(updated);
+                    };
+
+                    if (!merged.project_id) {
+                        saveTask();
+                        return;
+                    }
+
+                    const projectRequest = projectStore.get(merged.project_id);
+                    projectRequest.onsuccess = () => {
+                        if (!isActive(projectRequest.result)) {
+                            // 中止事务，确保项目失效时任务不会被写入。
+                            try { transaction.abort(); } catch (_) {}
+                            return;
+                        }
+                        saveTask();
+                    };
                 };
-            };
+            });
         }
     );
 }
