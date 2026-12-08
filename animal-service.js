@@ -404,31 +404,55 @@ async function softDeleteAnimalRecord(recordId) {
 
 /** 恢复单条动物记录；所属场次仍须有效。 */
 async function restoreAnimalRecord(recordId) {
-    const current = await getRecord(STORE_NAMES.animalRecords, recordId);
-    if (!current?.deleted_at) return false;
+    // 在同一个事务中检查动物记录及所属场次，避免检查后场次状态发生变化。
+    return runTransaction(
+        [STORE_NAMES.sessions, STORE_NAMES.animalRecords],
+        'readwrite',
+        transaction => {
+            const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+            const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+            const recordRequest = recordStore.get(recordId);
 
-    await validateSession(current.session_id);
+            return new Promise((resolve, reject) => {
+                recordRequest.onsuccess = () => {
+                    const record = recordRequest.result;
+                    if (!record?.deleted_at) {
+                        resolve(false);
+                        return;
+                    }
 
-    return runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
-        const store = transaction.objectStore(STORE_NAMES.animalRecords);
-        const request = store.get(recordId);
+                    if (!record.session_id) {
+                        reject(new Error('动物记录必须归属一个调查场次。'));
+                        return;
+                    }
 
-        return new Promise(resolve => {
-            request.onsuccess = () => {
-                const record = request.result;
-                if (!record?.deleted_at) {
-                    resolve(false);
-                    return;
-                }
+                    const sessionRequest = sessionStore.get(record.session_id);
+                    sessionRequest.onsuccess = () => {
+                        const session = sessionRequest.result;
+                        if (!isActive(session)) {
+                            reject(new Error('所选调查场次不存在或已删除，不能保存动物记录。'));
+                            return;
+                        }
 
-                record.deleted_at = null;
-                delete record.deleted_by_cascade;
-                record.updated_at = nowIso();
-                store.put(record);
-                resolve(record);
-            };
-        });
-    });
+                        if (
+                            !session.survey_date ||
+                            !session.system_code_snapshot ||
+                            !session.session_number
+                        ) {
+                            reject(new Error('调查场次缺少日期、样线系统识别码或场次编号，无法生成事件编号。'));
+                            return;
+                        }
+
+                        record.deleted_at = null;
+                        delete record.deleted_by_cascade;
+                        record.updated_at = nowIso();
+                        recordStore.put(record);
+                        resolve(record);
+                    };
+                };
+            });
+        }
+    );
 }
 
 export {
