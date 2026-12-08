@@ -354,19 +354,10 @@ async function updateSession(sessionId, changes = {}) {
 
     const transect = await validateTransect(merged.transect_record_id);
     merged.survey_date = normalizeDate(merged.survey_date);
-
     const ownershipChanged =
         merged.transect_record_id !== current.transect_record_id;
     const dateChanged = merged.survey_date !== current.survey_date;
-
-    if (ownershipChanged || dateChanged) {
-        merged.session_number = await allocateSessionNumber(
-            merged.transect_record_id,
-            merged.survey_date
-        );
-        merged.transect_code_snapshot = transect.transect_code;
-        merged.system_code_snapshot = transect.system_code;
-    }
+    const needsReassignment = ownershipChanged || dateChanged;
 
     merged.observers = normalizeStringArray(merged.observers, '调查人员');
     merged.identifiers = normalizeStringArray(merged.identifiers, '鉴定人员');
@@ -380,22 +371,146 @@ async function updateSession(sessionId, changes = {}) {
     merged.disturbance_type = normalizeStringArray(merged.disturbance_type, '人为干扰类型');
     merged.disturbance_level = normalizeOptionalText(merged.disturbance_level);
     merged.remark = normalizeOptionalText(merged.remark);
-    merged.updated_at = nowIso();
 
-    return runTransaction(STORE_NAMES.sessions, 'readwrite', transaction => {
-        const store = transaction.objectStore(STORE_NAMES.sessions);
-        const request = store.get(sessionId);
+    const timestamp = nowIso();
+    const storeNames = [
+        STORE_NAMES.sessions,
+        STORE_NAMES.transects,
+        STORE_NAMES.animalRecords,
+        STORE_NAMES.counters,
+        STORE_NAMES.reservedSessionNumbers,
+        STORE_NAMES.reservedEventIds
+    ];
 
-        return new Promise(resolve => {
-            request.onsuccess = () => {
-                const latest = request.result;
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+        const counterStore = transaction.objectStore(STORE_NAMES.counters);
+        const sessionReservationStore =
+            transaction.objectStore(STORE_NAMES.reservedSessionNumbers);
+        const eventReservationStore =
+            transaction.objectStore(STORE_NAMES.reservedEventIds);
+
+        const latestRequest = sessionStore.get(sessionId);
+        const transectRequest = transectStore.get(merged.transect_record_id);
+
+        return new Promise((resolve, reject) => {
+            let latestLoaded = false;
+            let transectLoaded = false;
+            let latest;
+            let targetTransect;
+
+            const fail = message => {
+                reject(new Error(message));
+                try { transaction.abort(); } catch (_) {}
+            };
+
+            const continueUpdate = () => {
+                if (!latestLoaded || !transectLoaded) return;
+
                 if (!isActive(latest)) {
                     resolve(false);
                     return;
                 }
+                if (!isActive(targetTransect)) {
+                    fail('所选样线不存在或已删除，不能修改调查场次。');
+                    return;
+                }
 
-                store.put({ ...latest, ...merged });
-                resolve({ ...latest, ...merged });
+                const updatedSession = {
+                    ...latest,
+                    ...merged,
+                    updated_at: timestamp
+                };
+
+                if (!needsReassignment) {
+                    sessionStore.put(updatedSession);
+                    resolve(updatedSession);
+                    return;
+                }
+
+                const sessionCounterKey =
+                    `session_number:${updatedSession.transect_record_id}:${updatedSession.survey_date}`;
+                const sessionCounterRequest = counterStore.get(sessionCounterKey);
+
+                sessionCounterRequest.onsuccess = () => {
+                    const nextSessionSequence =
+                        (sessionCounterRequest.result?.value ?? 0) + 1;
+                    const nextSessionNumber =
+                        `S${String(nextSessionSequence).padStart(2, '0')}`;
+                    const sessionReservationId =
+                        `${updatedSession.transect_record_id}|${updatedSession.survey_date}|${nextSessionNumber}`;
+
+                    const recordsRequest = recordStore.getAll();
+                    recordsRequest.onsuccess = () => {
+                        const records = (recordsRequest.result || [])
+                            .filter(record =>
+                                record.session_id === sessionId && isActive(record)
+                            )
+                            .sort((a, b) =>
+                                String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+                                String(a.record_id).localeCompare(String(b.record_id))
+                            );
+
+                        updatedSession.session_number = nextSessionNumber;
+                        updatedSession.transect_code_snapshot = targetTransect.transect_code;
+                        updatedSession.system_code_snapshot = targetTransect.system_code;
+
+                        counterStore.put({
+                            key: sessionCounterKey,
+                            value: nextSessionSequence
+                        });
+                        sessionReservationStore.add({
+                            reservation_id: sessionReservationId,
+                            transect_record_id: updatedSession.transect_record_id,
+                            survey_date: updatedSession.survey_date,
+                            session_number: nextSessionNumber,
+                            reserved_at: timestamp
+                        });
+                        sessionStore.put(updatedSession);
+
+                        const eventCounterKey = `event_number:${sessionId}`;
+                        const eventCounterRequest = counterStore.get(eventCounterKey);
+                        eventCounterRequest.onsuccess = () => {
+                            let sequence = eventCounterRequest.result?.value ?? 0;
+                            for (const record of records) {
+                                sequence += 1;
+                                const datePart = String(updatedSession.survey_date)
+                                    .replaceAll('-', '').slice(2);
+                                const eventId =
+                                    `${datePart}-${updatedSession.system_code_snapshot}-${updatedSession.session_number}-E${String(sequence).padStart(3, '0')}`;
+
+                                eventReservationStore.add({
+                                    event_id: eventId,
+                                    record_id: record.record_id,
+                                    reserved_at: timestamp
+                                });
+                                record.event_id = eventId;
+                                record.updated_at = timestamp;
+                                recordStore.put(record);
+                            }
+                            if (records.length) {
+                                counterStore.put({
+                                    key: eventCounterKey,
+                                    value: sequence
+                                });
+                            }
+                            resolve(updatedSession);
+                        };
+                    };
+                };
+            };
+
+            latestRequest.onsuccess = () => {
+                latest = latestRequest.result;
+                latestLoaded = true;
+                continueUpdate();
+            };
+            transectRequest.onsuccess = () => {
+                targetTransect = transectRequest.result;
+                transectLoaded = true;
+                continueUpdate();
             };
         });
     });
