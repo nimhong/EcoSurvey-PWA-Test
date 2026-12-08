@@ -299,7 +299,6 @@ async function updateTransect(transectRecordId, changes = {}) {
         const allRequest = transectStore.getAll();
 
         return new Promise(resolve => {
-            const latestRecord = null;
             let latest;
             let allRecords;
             let latestLoaded = false;
