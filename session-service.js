@@ -421,6 +421,8 @@ async function updateSession(sessionId, changes = {}) {
     const storeNames = [
         STORE_NAMES.sessions,
         STORE_NAMES.transects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.projects,
         STORE_NAMES.animalRecords,
         STORE_NAMES.counters,
         STORE_NAMES.reservedSessionNumbers,
@@ -430,6 +432,8 @@ async function updateSession(sessionId, changes = {}) {
     return runTransaction(storeNames, 'readwrite', transaction => {
         const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
         const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
         const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
         const counterStore = transaction.objectStore(STORE_NAMES.counters);
         const sessionReservationStore =
@@ -443,6 +447,7 @@ async function updateSession(sessionId, changes = {}) {
         return new Promise((resolve, reject) => {
             let latestLoaded = false;
             let transectLoaded = false;
+            let parentCheckStarted = false;
             let latest;
             let targetTransect;
 
@@ -450,18 +455,7 @@ async function updateSession(sessionId, changes = {}) {
                 try { transaction.abort(); } catch (_) {}
             };
 
-            const continueUpdate = () => {
-                if (!latestLoaded || !transectLoaded) return;
-
-                if (!isActive(latest)) {
-                    resolve(false);
-                    return;
-                }
-                if (!isActive(targetTransect)) {
-                    fail();
-                    return;
-                }
-
+            const performUpdate = () => {
                 const updatedSession = {
                     ...latest,
                     ...merged,
@@ -544,6 +538,58 @@ async function updateSession(sessionId, changes = {}) {
                         };
                     };
                 };
+            };
+
+            const checkProject = task => {
+                if (!task.project_id) {
+                    performUpdate();
+                    return;
+                }
+
+                const projectRequest = projectStore.get(task.project_id);
+                projectRequest.onsuccess = () => {
+                    if (!isActive(projectRequest.result)) {
+                        fail();
+                        return;
+                    }
+                    performUpdate();
+                };
+            };
+
+            const checkParentChain = () => {
+                if (parentCheckStarted) return;
+                parentCheckStarted = true;
+
+                if (!targetTransect.task_id) {
+                    performUpdate();
+                    return;
+                }
+
+                const taskRequest = taskStore.get(targetTransect.task_id);
+                taskRequest.onsuccess = () => {
+                    const task = taskRequest.result;
+                    if (!isActive(task)) {
+                        fail();
+                        return;
+                    }
+                    checkProject(task);
+                };
+            };
+
+            const continueUpdate = () => {
+                if (!latestLoaded || !transectLoaded) return;
+
+                if (!isActive(latest)) {
+                    resolve(false);
+                    return;
+                }
+                if (!isActive(targetTransect)) {
+                    fail();
+                    return;
+                }
+
+                // 在同一读写事务内核验样线所属任务及项目。
+                checkParentChain();
             };
 
             latestRequest.onsuccess = () => {
