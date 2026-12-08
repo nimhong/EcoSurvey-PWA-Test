@@ -286,6 +286,7 @@ async function createSession(input = {}) {
 
         const transectRequest = transectStore.get(session.transect_record_id);
 
+        const continueCreate = () => {
         transectRequest.onsuccess = () => {
             const latestTransect = transectRequest.result;
             if (!isActive(latestTransect)) {
@@ -340,6 +341,20 @@ async function createSession(input = {}) {
                 };
             };
         };
+        };
+
+        if (input._source_session_id) {
+            const sourceSessionRequest = sessionStore.get(input._source_session_id);
+            sourceSessionRequest.onsuccess = () => {
+                if (!isActive(sourceSessionRequest.result)) {
+                    transaction.abort();
+                    return;
+                }
+                continueCreate();
+            };
+        } else {
+            continueCreate();
+        }
 
         return session;
     });
@@ -634,7 +649,8 @@ async function copySession(sourceSessionId, options = {}) {
         transect_record_id: targetTransectId,
         survey_date: options.survey_date ?? getBeijingDate(),
         field_config_snapshot: options.field_config_snapshot ??
-            transect.field_config ?? source.field_config_snapshot
+            transect.field_config ?? source.field_config_snapshot,
+        _source_session_id: sourceSessionId
     });
 }
 
