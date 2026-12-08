@@ -206,6 +206,17 @@ async function createTransect(input = {}) {
             const tryCreate = () => {
                 if (finished || !allLoaded || !parentLoaded) return;
 
+                if (input._source_transect_id) {
+                    const source = allTransects.find(
+                        item => item.transect_record_id === input._source_transect_id
+                    );
+                    if (!isActive(source)) {
+                        finished = true;
+                        try { transaction.abort(); } catch (_) {}
+                        return;
+                    }
+                }
+
                 if (hasTransectCodeConflict(allTransects, transectCode, taskId)) {
                     finished = true;
                     try { transaction.abort(); } catch (_) {}
@@ -512,7 +523,8 @@ async function copyTransect(sourceTransectId, options = {}) {
         sort_order: Object.prototype.hasOwnProperty.call(options, 'sort_order')
             ? options.sort_order
             : source.sort_order,
-        field_config: cloneValue(source.field_config)
+        field_config: cloneValue(source.field_config),
+        _source_transect_id: sourceTransectId
     });
 }
 
