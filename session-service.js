@@ -285,12 +285,30 @@ async function createSession(input = {}) {
         const projectStore = transaction.objectStore(STORE_NAMES.projects);
 
         const transectRequest = transectStore.get(session.transect_record_id);
+        const sourceSessionRequest = input._source_session_id
+            ? sessionStore.get(input._source_session_id)
+            : null;
+
+        let transectLoaded = false;
+        let sourceSessionLoaded = !sourceSessionRequest;
+        let latestTransect = null;
+        let sourceSession = null;
+        let creationStarted = false;
+
+        const abort = () => {
+            try { transaction.abort(); } catch (_) {}
+        };
 
         const continueCreate = () => {
-        transectRequest.onsuccess = () => {
-            const latestTransect = transectRequest.result;
+            if (creationStarted || !transectLoaded || !sourceSessionLoaded) return;
+            creationStarted = true;
+
             if (!isActive(latestTransect)) {
-                transaction.abort();
+                abort();
+                return;
+            }
+            if (sourceSessionRequest && !isActive(sourceSession)) {
+                abort();
                 return;
             }
 
@@ -315,7 +333,7 @@ async function createSession(input = {}) {
             taskRequest.onsuccess = () => {
                 const task = taskRequest.result;
                 if (!isActive(task)) {
-                    transaction.abort();
+                    abort();
                     return;
                 }
 
@@ -334,26 +352,27 @@ async function createSession(input = {}) {
                 const projectRequest = projectStore.get(task.project_id);
                 projectRequest.onsuccess = () => {
                     if (!isActive(projectRequest.result)) {
-                        transaction.abort();
+                        abort();
                         return;
                     }
                     saveAfterProjectCheck();
                 };
             };
         };
+
+        // 所有初始请求均在创建后立即绑定回调，避免请求完成后才绑定处理器。
+        transectRequest.onsuccess = () => {
+            latestTransect = transectRequest.result;
+            transectLoaded = true;
+            continueCreate();
         };
 
-        if (input._source_session_id) {
-            const sourceSessionRequest = sessionStore.get(input._source_session_id);
+        if (sourceSessionRequest) {
             sourceSessionRequest.onsuccess = () => {
-                if (!isActive(sourceSessionRequest.result)) {
-                    transaction.abort();
-                    return;
-                }
+                sourceSession = sourceSessionRequest.result;
+                sourceSessionLoaded = true;
                 continueCreate();
             };
-        } else {
-            continueCreate();
         }
 
         return session;
