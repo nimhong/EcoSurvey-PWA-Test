@@ -449,60 +449,105 @@ async function updateAnimalRecord(recordId, changes = {}) {
  * 原 event_id 已在 reservedEventIds 中保留，不会回收。
  */
 async function reassignSessionEventIds(sessionId) {
-    const session = await validateSession(sessionId);
-    const records = (await getAllRecords(STORE_NAMES.animalRecords))
-        .filter(item => item.session_id === sessionId && isActive(item))
-        .sort((a, b) =>
-            String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
-            String(a.record_id).localeCompare(String(b.record_id))
-        );
+    const storeNames = [
+        STORE_NAMES.sessions,
+        STORE_NAMES.counters,
+        STORE_NAMES.reservedEventIds,
+        STORE_NAMES.animalRecords
+    ];
+    const timestamp = nowIso();
+    const counterKey = `event_number:${sessionId}`;
 
-    const assignments = [];
-    for (const record of records) {
-        assignments.push({
-            record_id: record.record_id,
-            old_event_id: record.event_id,
-            new_event_id: await allocateEventId(session, record.record_id)
-        });
-    }
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const counterStore = transaction.objectStore(STORE_NAMES.counters);
+        const reservationStore = transaction.objectStore(STORE_NAMES.reservedEventIds);
+        const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+        const sessionRequest = sessionStore.get(sessionId);
+        const recordsRequest = recordStore.getAll();
 
-    await runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
-        const store = transaction.objectStore(STORE_NAMES.animalRecords);
-        const requests = assignments.map(item => store.get(item.record_id));
+        return new Promise((resolve, reject) => {
+            let session;
+            let records;
+            let sessionLoaded = false;
+            let recordsLoaded = false;
 
-        return new Promise(resolve => {
-            let remaining = requests.length;
-            if (remaining === 0) {
-                resolve([]);
-                return;
-            }
+            const finish = () => {
+                if (!sessionLoaded || !recordsLoaded) return;
+                if (!isActive(session)) {
+                    reject(new Error('调查场次不存在或已删除，不能重新分配事件编号。'));
+                    return;
+                }
+                if (!session.survey_date || !session.system_code_snapshot || !session.session_number) {
+                    reject(new Error('调查场次缺少日期、样线系统识别码或场次编号。'));
+                    return;
+                }
 
-            const updatedRecords = [];
-            requests.forEach((request, index) => {
-                request.onsuccess = () => {
-                    const latest = request.result;
-                    const assignment = assignments[index];
+                const activeRecords = records
+                    .filter(item => item.session_id === sessionId && isActive(item))
+                    .sort((a, b) =>
+                        String(a.created_at || '').localeCompare(String(b.created_at || '')) ||
+                        String(a.record_id).localeCompare(String(b.record_id))
+                    );
 
-                    if (isActive(latest) && latest.session_id === sessionId) {
-                        latest.event_id = assignment.new_event_id;
-                        latest.updated_at = nowIso();
-                        store.put(latest);
-                        updatedRecords.push({
-                            record_id: latest.record_id,
-                            old_event_id: assignment.old_event_id,
-                            new_event_id: assignment.new_event_id
-                        });
+                const counterRequest = counterStore.get(counterKey);
+                counterRequest.onsuccess = () => {
+                    let sequence = counterRequest.result?.value ?? 0;
+                    const assignments = [];
+
+                    try {
+                        for (const record of activeRecords) {
+                            sequence += 1;
+                            const eventId = makeEventId(session, sequence);
+                            reservationStore.add({
+                                event_id: eventId,
+                                record_id: record.record_id,
+                                reserved_at: timestamp
+                            });
+                            assignments.push({
+                                record_id: record.record_id,
+                                old_event_id: record.event_id,
+                                new_event_id: eventId
+                            });
+                        }
+
+                        if (assignments.length === 0) {
+                            resolve([]);
+                            return;
+                        }
+
+                        counterStore.put({ key: counterKey, value: sequence });
+                        for (const assignment of assignments) {
+                            const record = activeRecords.find(
+                                item => item.record_id === assignment.record_id
+                            );
+                            record.event_id = assignment.new_event_id;
+                            record.updated_at = timestamp;
+                            recordStore.put(record);
+                        }
+
+                        resolve(assignments);
+                    } catch (error) {
+                        reject(error);
+                        try { transaction.abort(); } catch (_) {}
                     }
-
-                    remaining -= 1;
-                    if (remaining === 0) resolve(updatedRecords);
                 };
-            });
+            };
+
+            sessionRequest.onsuccess = () => {
+                session = sessionRequest.result;
+                sessionLoaded = true;
+                finish();
+            };
+            recordsRequest.onsuccess = () => {
+                records = recordsRequest.result || [];
+                recordsLoaded = true;
+                finish();
+            };
         });
     });
-
-    return assignments;
 }
+
 
 /** 软删除单条动物记录。事件编号永久保留。 */
 async function softDeleteAnimalRecord(recordId) {
@@ -531,56 +576,99 @@ async function softDeleteAnimalRecord(recordId) {
 
 /** 恢复单条动物记录；所属场次仍须有效。 */
 async function restoreAnimalRecord(recordId) {
-    // 在同一个事务中检查动物记录及所属场次，避免检查后场次状态发生变化。
-    return runTransaction(
-        [STORE_NAMES.sessions, STORE_NAMES.animalRecords],
-        'readwrite',
-        transaction => {
-            const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
-            const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
-            const recordRequest = recordStore.get(recordId);
+    const storeNames = [
+        STORE_NAMES.projects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.transects,
+        STORE_NAMES.sessions,
+        STORE_NAMES.animalRecords
+    ];
 
-            return new Promise((resolve, reject) => {
-                recordRequest.onsuccess = () => {
-                    const record = recordRequest.result;
-                    if (!record?.deleted_at) {
-                        resolve(false);
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+        const recordRequest = recordStore.get(recordId);
+
+        return new Promise((resolve, reject) => {
+            recordRequest.onsuccess = () => {
+                const record = recordRequest.result;
+                if (!record?.deleted_at) {
+                    resolve(false);
+                    return;
+                }
+                if (!record.session_id) {
+                    reject(new Error('动物记录必须归属一个调查场次。'));
+                    return;
+                }
+
+                const sessionRequest = transaction.objectStore(STORE_NAMES.sessions)
+                    .get(record.session_id);
+                sessionRequest.onsuccess = () => {
+                    const session = sessionRequest.result;
+                    if (!isActive(session)) {
+                        reject(new Error('所属调查场次不存在或已删除，不能恢复动物记录。'));
+                        return;
+                    }
+                    if (
+                        !session.survey_date ||
+                        !session.system_code_snapshot ||
+                        !session.session_number
+                    ) {
+                        reject(new Error('调查场次缺少日期、样线系统识别码或场次编号，无法恢复动物记录。'));
                         return;
                     }
 
-                    if (!record.session_id) {
-                        reject(new Error('动物记录必须归属一个调查场次。'));
-                        return;
-                    }
-
-                    const sessionRequest = sessionStore.get(record.session_id);
-                    sessionRequest.onsuccess = () => {
-                        const session = sessionRequest.result;
-                        if (!isActive(session)) {
-                            reject(new Error('所选调查场次不存在或已删除，不能保存动物记录。'));
+                    const transectRequest = transaction.objectStore(STORE_NAMES.transects)
+                        .get(session.transect_record_id);
+                    transectRequest.onsuccess = () => {
+                        const transect = transectRequest.result;
+                        if (!isActive(transect)) {
+                            reject(new Error('所属样线不存在或已删除，不能恢复动物记录。'));
                             return;
                         }
 
-                        if (
-                            !session.survey_date ||
-                            !session.system_code_snapshot ||
-                            !session.session_number
-                        ) {
-                            reject(new Error('调查场次缺少日期、样线系统识别码或场次编号，无法生成事件编号。'));
+                        const restoreRecord = () => {
+                            record.deleted_at = null;
+                            delete record.deleted_by_cascade;
+                            record.updated_at = nowIso();
+                            recordStore.put(record);
+                            resolve(record);
+                        };
+
+                        if (!transect.task_id) {
+                            restoreRecord();
                             return;
                         }
 
-                        record.deleted_at = null;
-                        delete record.deleted_by_cascade;
-                        record.updated_at = nowIso();
-                        recordStore.put(record);
-                        resolve(record);
+                        const taskRequest = transaction.objectStore(STORE_NAMES.tasks)
+                            .get(transect.task_id);
+                        taskRequest.onsuccess = () => {
+                            const task = taskRequest.result;
+                            if (!isActive(task)) {
+                                reject(new Error('所属任务不存在或已删除，不能恢复动物记录。'));
+                                return;
+                            }
+                            if (!task.project_id) {
+                                restoreRecord();
+                                return;
+                            }
+
+                            const projectRequest = transaction.objectStore(STORE_NAMES.projects)
+                                .get(task.project_id);
+                            projectRequest.onsuccess = () => {
+                                if (!isActive(projectRequest.result)) {
+                                    reject(new Error('所属项目不存在或已删除，不能恢复动物记录。'));
+                                    return;
+                                }
+                                restoreRecord();
+                            };
+                        };
                     };
                 };
-            });
-        }
-    );
+            };
+        });
+    });
 }
+
 
 export {
     ANIMAL_GROUPS,
