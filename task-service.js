@@ -200,32 +200,7 @@ async function listTasks(options = {}) {
 
 /** 修改任务基础信息；状态只按用户传入值修改，不自动推导。 */
 async function updateTask(taskId, changes = {}) {
-    const current = await getRecord(STORE_NAMES.tasks, taskId);
-    if (!isActive(current)) return false;
-
-    const merged = { ...current };
-    for (const field of TASK_EDITABLE_FIELDS) {
-        if (Object.prototype.hasOwnProperty.call(changes, field)) {
-            merged[field] = cloneValue(changes[field]);
-        }
-    }
-
-    // project_id 允许为空；非空时在最终写入事务内检查项目状态。
-    merged.project_id =
-        merged.project_id === null || merged.project_id === undefined || merged.project_id === ''
-            ? null
-            : merged.project_id;
-
-    merged.task_name = requiredText(merged.task_name, '任务名称');
-    merged.status = normalizeStatus(merged.status);
-    merged.planned_start_date = normalizeDate(merged.planned_start_date, '计划开始日期');
-    merged.planned_end_date = normalizeDate(merged.planned_end_date, '计划结束日期');
-    validateDateRange(merged.planned_start_date, merged.planned_end_date);
-    merged.default_observers = cloneValue(merged.default_observers ?? []);
-    merged.default_identifiers = cloneValue(merged.default_identifiers ?? []);
-    merged.default_recorder = String(merged.default_recorder ?? '').trim();
-    merged.remark = String(merged.remark ?? '').trim();
-    merged.updated_at = nowIso();
+    const timestamp = nowIso();
 
     return runTransaction(
         [STORE_NAMES.tasks, STORE_NAMES.projects],
@@ -235,7 +210,12 @@ async function updateTask(taskId, changes = {}) {
             const projectStore = transaction.objectStore(STORE_NAMES.projects);
             const taskRequest = taskStore.get(taskId);
 
-            return new Promise(resolve => {
+            return new Promise((resolve, reject) => {
+                const fail = error => {
+                    if (error) reject(error);
+                    try { transaction.abort(); } catch (_) {}
+                };
+
                 taskRequest.onsuccess = () => {
                     const latest = taskRequest.result;
                     if (!isActive(latest)) {
@@ -243,22 +223,58 @@ async function updateTask(taskId, changes = {}) {
                         return;
                     }
 
+                    // 只把本次提交的字段补丁合并到事务内读取的最新记录。
+                    const updated = { ...latest };
+                    for (const field of TASK_EDITABLE_FIELDS) {
+                        if (Object.prototype.hasOwnProperty.call(changes, field)) {
+                            updated[field] = cloneValue(changes[field]);
+                        }
+                    }
+
+                    try {
+                        updated.project_id =
+                            updated.project_id === null ||
+                            updated.project_id === undefined ||
+                            updated.project_id === ''
+                                ? null
+                                : updated.project_id;
+                        updated.task_name = requiredText(updated.task_name, '任务名称');
+                        updated.status = normalizeStatus(updated.status);
+                        updated.planned_start_date =
+                            normalizeDate(updated.planned_start_date, '计划开始日期');
+                        updated.planned_end_date =
+                            normalizeDate(updated.planned_end_date, '计划结束日期');
+                        validateDateRange(
+                            updated.planned_start_date,
+                            updated.planned_end_date
+                        );
+                        updated.default_observers =
+                            cloneValue(updated.default_observers ?? []);
+                        updated.default_identifiers =
+                            cloneValue(updated.default_identifiers ?? []);
+                        updated.default_recorder =
+                            String(updated.default_recorder ?? '').trim();
+                        updated.remark = String(updated.remark ?? '').trim();
+                        updated.updated_at = timestamp;
+                    } catch (error) {
+                        fail(error);
+                        return;
+                    }
+
                     const saveTask = () => {
-                        const updated = { ...latest, ...merged };
                         taskStore.put(updated);
                         resolve(updated);
                     };
 
-                    if (!merged.project_id) {
+                    if (!updated.project_id) {
                         saveTask();
                         return;
                     }
 
-                    const projectRequest = projectStore.get(merged.project_id);
+                    const projectRequest = projectStore.get(updated.project_id);
                     projectRequest.onsuccess = () => {
                         if (!isActive(projectRequest.result)) {
-                            // 中止事务，确保项目失效时任务不会被写入。
-                            try { transaction.abort(); } catch (_) {}
+                            fail(new Error('所选项目不存在或已删除，不能关联调查任务。'));
                             return;
                         }
                         saveTask();
