@@ -316,29 +316,7 @@ async function listTransects(options = {}) {
  * 归属变化前检查目标任务内的业务编号冲突。
  */
 async function updateTransect(transectRecordId, changes = {}) {
-    const current = await getRecord(STORE_NAMES.transects, transectRecordId);
-    if (!isActive(current)) return false;
-
-    const merged = { ...current };
-    for (const field of TRANSECT_EDITABLE_FIELDS) {
-        if (Object.prototype.hasOwnProperty.call(changes, field)) {
-            merged[field] = cloneValue(changes[field]);
-        }
-    }
-
-    // task_id 允许为空；非空时在最终写入事务内检查任务及项目状态。
-    merged.task_id =
-        merged.task_id === null || merged.task_id === undefined || merged.task_id === ''
-            ? null
-            : merged.task_id;
-
-    merged.transect_code = requiredText(merged.transect_code, '样线编号');
-    merged.transect_name = normalizeOptionalText(merged.transect_name);
-    merged.remark = normalizeOptionalText(merged.remark);
-    merged.sort_order = Number.isFinite(merged.sort_order) ? merged.sort_order : 0;
-    merged.updated_at = nowIso();
-
-    const newTaskId = merged.task_id;
+    const timestamp = nowIso();
     const storeNames = [
         STORE_NAMES.transects,
         STORE_NAMES.tasks,
@@ -352,12 +330,17 @@ async function updateTransect(transectRecordId, changes = {}) {
         const request = transectStore.get(transectRecordId);
         const allRequest = transectStore.getAll();
 
-        return new Promise(resolve => {
+        return new Promise((resolve, reject) => {
             let latest;
             let allRecords;
             let latestLoaded = false;
             let allLoaded = false;
             let parentCheckStarted = false;
+
+            const fail = error => {
+                if (error) reject(error);
+                try { transaction.abort(); } catch (_) {}
+            };
 
             const tryUpdate = () => {
                 if (!latestLoaded || !allLoaded) return;
@@ -367,23 +350,56 @@ async function updateTransect(transectRecordId, changes = {}) {
                     return;
                 }
 
+                // 基于事务内最新记录应用字段补丁，避免覆盖并发修改的其他字段。
+                const updated = { ...latest };
+                for (const field of TRANSECT_EDITABLE_FIELDS) {
+                    if (Object.prototype.hasOwnProperty.call(changes, field)) {
+                        updated[field] = cloneValue(changes[field]);
+                    }
+                }
+
+                try {
+                    updated.task_id =
+                        updated.task_id === null ||
+                        updated.task_id === undefined ||
+                        updated.task_id === ''
+                            ? null
+                            : updated.task_id;
+                    updated.transect_code = requiredText(
+                        updated.transect_code,
+                        '样线编号'
+                    );
+                    updated.transect_name = normalizeOptionalText(updated.transect_name);
+                    updated.remark = normalizeOptionalText(updated.remark);
+                    updated.sort_order = Number.isFinite(updated.sort_order)
+                        ? updated.sort_order
+                        : 0;
+                    updated.updated_at = timestamp;
+                } catch (error) {
+                    fail(error);
+                    return;
+                }
+
                 if (hasTransectCodeConflict(
                     allRecords,
-                    merged.transect_code,
-                    merged.task_id,
+                    updated.transect_code,
+                    updated.task_id,
                     transectRecordId
                 )) {
-                    transaction.abort();
+                    fail(new Error(
+                        updated.task_id
+                            ? '该样线编号已在当前调查任务中使用。'
+                            : '该样线编号已被其他独立样线使用。'
+                    ));
                     return;
                 }
 
                 const saveTransect = () => {
-                    const updated = { ...latest, ...merged };
                     transectStore.put(updated);
                     resolve(updated);
                 };
 
-                if (!newTaskId) {
+                if (!updated.task_id) {
                     saveTransect();
                     return;
                 }
@@ -391,17 +407,17 @@ async function updateTransect(transectRecordId, changes = {}) {
                 if (parentCheckStarted) return;
                 parentCheckStarted = true;
 
-                const targetRequest = taskStore.get(newTaskId);
+                const targetRequest = taskStore.get(updated.task_id);
                 targetRequest.onsuccess = () => {
                     const targetTask = targetRequest.result;
                     if (!isActive(targetTask)) {
-                        transaction.abort();
+                        fail(new Error('所选调查任务不存在或已删除，不能归属该任务。'));
                         return;
                     }
 
                     const saveAfterProjectCheck = () => {
                         targetTask.status = '进行中';
-                        targetTask.updated_at = merged.updated_at;
+                        targetTask.updated_at = timestamp;
                         taskStore.put(targetTask);
                         saveTransect();
                     };
@@ -414,7 +430,7 @@ async function updateTransect(transectRecordId, changes = {}) {
                     const projectRequest = projectStore.get(targetTask.project_id);
                     projectRequest.onsuccess = () => {
                         if (!isActive(projectRequest.result)) {
-                            transaction.abort();
+                            fail(new Error('所属项目不存在或已删除，不能保存样线。'));
                             return;
                         }
                         saveAfterProjectCheck();
