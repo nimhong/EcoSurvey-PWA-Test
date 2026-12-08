@@ -421,36 +421,6 @@ async function listSessions(options = {}) {
  * 任一写入失败时，所有变更一并回滚。
  */
 async function updateSession(sessionId, changes = {}) {
-    const current = await getRecord(STORE_NAMES.sessions, sessionId);
-    if (!isActive(current)) return false;
-
-    const merged = { ...current };
-    for (const field of SESSION_EDITABLE_FIELDS) {
-        if (Object.prototype.hasOwnProperty.call(changes, field)) {
-            merged[field] = cloneValue(changes[field]);
-        }
-    }
-
-    const transect = await validateTransect(merged.transect_record_id);
-    merged.survey_date = normalizeDate(merged.survey_date);
-    const ownershipChanged =
-        merged.transect_record_id !== current.transect_record_id;
-    const dateChanged = merged.survey_date !== current.survey_date;
-    const needsReassignment = ownershipChanged || dateChanged;
-
-    merged.observers = normalizeStringArray(merged.observers, '调查人员');
-    merged.identifiers = normalizeStringArray(merged.identifiers, '鉴定人员');
-    merged.recorder = normalizeOptionalText(merged.recorder);
-    merged.weather = normalizeOptionalText(merged.weather);
-    merged.air_temperature = normalizeOptionalNumber(merged.air_temperature, '气温');
-    merged.water_temperature = normalizeOptionalNumber(merged.water_temperature, '水温');
-    merged.humidity = normalizeOptionalNumber(merged.humidity, '湿度');
-    merged.ph = normalizeOptionalNumber(merged.ph, 'pH');
-    merged.main_habitat = normalizeStringArray(merged.main_habitat, '主要生境');
-    merged.disturbance_type = normalizeStringArray(merged.disturbance_type, '人为干扰类型');
-    merged.disturbance_level = normalizeOptionalText(merged.disturbance_level);
-    merged.remark = normalizeOptionalText(merged.remark);
-
     const timestamp = nowIso();
     const storeNames = [
         STORE_NAMES.sessions,
@@ -476,26 +446,22 @@ async function updateSession(sessionId, changes = {}) {
             transaction.objectStore(STORE_NAMES.reservedEventIds);
 
         const latestRequest = sessionStore.get(sessionId);
-        const transectRequest = transectStore.get(merged.transect_record_id);
 
         return new Promise((resolve, reject) => {
             let latestLoaded = false;
             let transectLoaded = false;
             let parentCheckStarted = false;
             let latest;
+            let updatedSession;
             let targetTransect;
+            let needsReassignment = false;
 
-            const fail = () => {
+            const fail = error => {
+                if (error) reject(error);
                 try { transaction.abort(); } catch (_) {}
             };
 
             const performUpdate = () => {
-                const updatedSession = {
-                    ...latest,
-                    ...merged,
-                    updated_at: timestamp
-                };
-
                 if (!needsReassignment) {
                     sessionStore.put(updatedSession);
                     resolve(updatedSession);
@@ -583,7 +549,7 @@ async function updateSession(sessionId, changes = {}) {
                 const projectRequest = projectStore.get(task.project_id);
                 projectRequest.onsuccess = () => {
                     if (!isActive(projectRequest.result)) {
-                        fail();
+                        fail(new Error('所属项目不存在或已删除，不能保存调查场次。'));
                         return;
                     }
                     performUpdate();
@@ -603,7 +569,7 @@ async function updateSession(sessionId, changes = {}) {
                 taskRequest.onsuccess = () => {
                     const task = taskRequest.result;
                     if (!isActive(task)) {
-                        fail();
+                        fail(new Error('所属任务不存在或已删除，不能保存调查场次。'));
                         return;
                     }
                     checkProject(task);
@@ -618,7 +584,7 @@ async function updateSession(sessionId, changes = {}) {
                     return;
                 }
                 if (!isActive(targetTransect)) {
-                    fail();
+                    fail(new Error('所选样线不存在或已删除，不能保存调查场次。'));
                     return;
                 }
 
@@ -628,12 +594,60 @@ async function updateSession(sessionId, changes = {}) {
 
             latestRequest.onsuccess = () => {
                 latest = latestRequest.result;
+                if (!isActive(latest)) {
+                    resolve(false);
+                    return;
+                }
+
+                // 仅应用本次提交字段，保留事务内最新记录的其他字段。
+                updatedSession = { ...latest };
+                for (const field of SESSION_EDITABLE_FIELDS) {
+                    if (Object.prototype.hasOwnProperty.call(changes, field)) {
+                        updatedSession[field] = cloneValue(changes[field]);
+                    }
+                }
+
+                try {
+                    updatedSession.survey_date = normalizeDate(updatedSession.survey_date);
+                    updatedSession.observers =
+                        normalizeStringArray(updatedSession.observers, '调查人员');
+                    updatedSession.identifiers =
+                        normalizeStringArray(updatedSession.identifiers, '鉴定人员');
+                    updatedSession.recorder = normalizeOptionalText(updatedSession.recorder);
+                    updatedSession.weather = normalizeOptionalText(updatedSession.weather);
+                    updatedSession.air_temperature =
+                        normalizeOptionalNumber(updatedSession.air_temperature, '气温');
+                    updatedSession.water_temperature =
+                        normalizeOptionalNumber(updatedSession.water_temperature, '水温');
+                    updatedSession.humidity =
+                        normalizeOptionalNumber(updatedSession.humidity, '湿度');
+                    updatedSession.ph = normalizeOptionalNumber(updatedSession.ph, 'pH');
+                    updatedSession.main_habitat =
+                        normalizeStringArray(updatedSession.main_habitat, '主要生境');
+                    updatedSession.disturbance_type =
+                        normalizeStringArray(updatedSession.disturbance_type, '人为干扰类型');
+                    updatedSession.disturbance_level =
+                        normalizeOptionalText(updatedSession.disturbance_level);
+                    updatedSession.remark = normalizeOptionalText(updatedSession.remark);
+                } catch (error) {
+                    fail(error);
+                    return;
+                }
+
+                needsReassignment =
+                    updatedSession.transect_record_id !== latest.transect_record_id ||
+                    updatedSession.survey_date !== latest.survey_date;
+                updatedSession.updated_at = timestamp;
+
+                const transectRequest =
+                    transectStore.get(updatedSession.transect_record_id);
+                transectRequest.onsuccess = () => {
+                    targetTransect = transectRequest.result;
+                    transectLoaded = true;
+                    continueUpdate();
+                };
+
                 latestLoaded = true;
-                continueUpdate();
-            };
-            transectRequest.onsuccess = () => {
-                targetTransect = transectRequest.result;
-                transectLoaded = true;
                 continueUpdate();
             };
         });
