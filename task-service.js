@@ -317,7 +317,9 @@ async function copyTask(sourceTaskId, options = {}) {
 
                     const newTask = makeTaskRecord({
                         ...source,
-                        project_id: targetProjectId ?? null,
+                        project_id: targetProjectId === '' || targetProjectId === null || targetProjectId === undefined
+                            ? null
+                            : targetProjectId,
                         task_name: options.task_name ?? `${source.task_name}（副本）`,
                         status: '未开始',
                         planned_start_date: source.planned_start_date ?? null,
