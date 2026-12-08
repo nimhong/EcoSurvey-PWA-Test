@@ -457,8 +457,7 @@ async function updateSession(sessionId, changes = {}) {
             let needsReassignment = false;
 
             const fail = error => {
-                if (error) reject(error);
-                try { transaction.abort(); } catch (_) {}
+                reject(error);
             };
 
             const performUpdate = () => {
