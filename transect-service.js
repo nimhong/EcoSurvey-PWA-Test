@@ -338,8 +338,7 @@ async function updateTransect(transectRecordId, changes = {}) {
             let parentCheckStarted = false;
 
             const fail = error => {
-                if (error) reject(error);
-                try { transaction.abort(); } catch (_) {}
+                reject(error);
             };
 
             const tryUpdate = () => {
