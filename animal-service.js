@@ -257,6 +257,9 @@ async function createAnimalRecord(input = {}) {
 
     return runTransaction(storeNames, 'readwrite', transaction => {
         const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
         const counterStore = transaction.objectStore(STORE_NAMES.counters);
         const reservationStore = transaction.objectStore(STORE_NAMES.reservedEventIds);
         const animalStore = transaction.objectStore(STORE_NAMES.animalRecords);
@@ -339,6 +342,9 @@ async function updateAnimalRecord(recordId, changes = {}) {
     const storeNames = [
         STORE_NAMES.animalRecords,
         STORE_NAMES.sessions,
+        STORE_NAMES.transects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.projects,
         STORE_NAMES.counters,
         STORE_NAMES.reservedEventIds
     ];
@@ -391,6 +397,94 @@ async function updateAnimalRecord(recordId, changes = {}) {
                         ));
                         return;
                     }
+
+                    const transectRequest = transectStore.get(targetSession.transect_record_id);
+                    transectRequest.onsuccess = () => {
+                        const transect = transectRequest.result;
+                        if (!isActive(transect)) {
+                            reject(new Error('所属样线不存在或已删除，不能保存动物记录。'));
+                            return;
+                        }
+
+                        const continueWithTask = task => {
+                            if (!isActive(task)) {
+                                reject(new Error('所属任务不存在或已删除，不能保存动物记录。'));
+                                return;
+                            }
+                            if (!task.project_id) {
+                                continueUpdate();
+                                return;
+                            }
+                            const projectRequest = projectStore.get(task.project_id);
+                            projectRequest.onsuccess = () => {
+                                if (!isActive(projectRequest.result)) {
+                                    reject(new Error('所属项目不存在或已删除，不能保存动物记录。'));
+                                    return;
+                                }
+                                continueUpdate();
+                            };
+                        };
+
+                        const continueUpdate = () => {
+                            let normalized;
+                            try {
+                                normalized = normalizeAnimalRecord(
+                                    merged,
+                                    targetSession.session_id
+                                );
+                            } catch (error) {
+                                reject(error);
+                                return;
+                            }
+
+                            const sessionChanged =
+                                targetSession.session_id !== current.session_id;
+
+                            const saveUpdatedRecord = eventId => {
+                                const updated = {
+                                    ...current,
+                                    ...normalized,
+                                    event_id: eventId,
+                                    updated_at: timestamp
+                                };
+                                recordStore.put(updated);
+                                resolve(updated);
+                            };
+
+                            if (!sessionChanged) {
+                                saveUpdatedRecord(current.event_id);
+                                return;
+                            }
+
+                            const counterKey = `event_number:${targetSession.session_id}`;
+                            const counterRequest = counterStore.get(counterKey);
+                            counterRequest.onsuccess = () => {
+                                const sequence = (counterRequest.result?.value ?? 0) + 1;
+                                let eventId;
+                                try {
+                                    eventId = makeEventId(targetSession, sequence);
+                                } catch (error) {
+                                    reject(error);
+                                    return;
+                                }
+                                reservationStore.add({
+                                    event_id: eventId,
+                                    record_id: recordId,
+                                    reserved_at: timestamp
+                                });
+                                counterStore.put({ key: counterKey, value: sequence });
+                                saveUpdatedRecord(eventId);
+                            };
+                        };
+
+                        if (!transect.task_id) {
+                            continueUpdate();
+                            return;
+                        }
+                        const taskRequest = taskStore.get(transect.task_id);
+                        taskRequest.onsuccess = () => continueWithTask(taskRequest.result);
+                    };
+                    return;
 
                     let normalized;
                     try {
