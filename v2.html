@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#16535A">
+  <title>EcoSurvey V2 · 野外调查记录器</title>
+  <link rel="manifest" href="./v2-manifest.json">
+  <link rel="stylesheet" href="./v2-style.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="page-header">
+      <div>
+        <p class="eyebrow">FIELD ECOLOGY · LOCAL FIRST</p>
+        <h1>EcoSurvey <span>V2</span></h1>
+        <p class="subtitle">野外调查记录器</p>
+      </div>
+      <button id="refreshButton" class="button button-primary" type="button">刷新数据</button>
+    </header>
+
+    <section class="notice" aria-label="版本说明">
+      <strong>V2 独立工作区</strong>
+      <span>本页面只读取 EcoSurveyV2 数据库，不读取或迁移旧版数据。当前为只读接入阶段。</span>
+    </section>
+
+    <section class="summary-grid" aria-label="数据概览">
+      <article class="summary-card"><span>项目</span><strong id="projectCount">—</strong></article>
+      <article class="summary-card"><span>任务</span><strong id="taskCount">—</strong></article>
+      <article class="summary-card"><span>样线</span><strong id="transectCount">—</strong></article>
+      <article class="summary-card"><span>调查场次</span><strong id="sessionCount">—</strong></article>
+    </section>
+
+    <div id="statusMessage" class="status-message" role="status" aria-live="polite">正在读取 V2 数据库…</div>
+
+    <section class="data-section">
+      <div class="section-heading"><div><p class="eyebrow">01 · PROJECTS</p><h2>项目</h2></div><span id="projectMeta" class="section-meta"></span></div>
+      <div id="projectsList" class="record-list"></div>
+    </section>
+
+    <section class="data-section">
+      <div class="section-heading"><div><p class="eyebrow">02 · TASKS</p><h2>任务</h2></div><span id="taskMeta" class="section-meta"></span></div>
+      <div id="tasksList" class="record-list"></div>
+    </section>
+
+    <section class="data-section">
+      <div class="section-heading"><div><p class="eyebrow">03 · TRANSECTS</p><h2>样线</h2></div><span id="transectMeta" class="section-meta"></span></div>
+      <div id="transectsList" class="record-list"></div>
+    </section>
+
+    <section class="data-section">
+      <div class="section-heading"><div><p class="eyebrow">04 · SESSIONS</p><h2>调查场次</h2></div><span id="sessionMeta" class="section-meta"></span></div>
+      <div id="sessionsList" class="record-list"></div>
+    </section>
+
+    <footer class="page-footer">
+      <span>EcoSurvey V2</span>
+      <span id="lastUpdated">尚未读取</span>
+    </footer>
+  </main>
+  <script type="module" src="./v2-app.js"></script>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./service-worker.js', { scope: './' })
+          .catch(error => console.error('Service Worker 注册失败：', error));
+      });
+    }
+  </script>
+</body>
+</html>
