@@ -586,6 +586,7 @@ async function softDeleteTransect(transectRecordId) {
 /** 恢复样线及本次样线删除级联标记的场次、记录和草稿。 */
 async function restoreTransect(transectRecordId) {
     const storeNames = [
+        STORE_NAMES.projects,
         STORE_NAMES.tasks,
         STORE_NAMES.transects,
         STORE_NAMES.sessions,
@@ -607,6 +608,82 @@ async function restoreTransect(transectRecordId) {
             let remaining = Object.keys(requests).length + 1;
             let finished = false;
 
+            const restoreChildren = transect => {
+                const sessions = results.sessions.filter(record =>
+                    record.deleted_by_cascade === transectRecordId &&
+                    record.transect_record_id === transectRecordId
+                );
+                const sessionIds = new Set(sessions.map(record => record.session_id));
+
+                const animalRecords = results.animalRecords.filter(record =>
+                    record.deleted_by_cascade === transectRecordId &&
+                    sessionIds.has(record.session_id)
+                );
+                const drafts = results.drafts.filter(record =>
+                    record.deleted_by_cascade === transectRecordId &&
+                    sessionIds.has(record.session_id)
+                );
+
+                transect.deleted_at = null;
+                transect.updated_at = nowIso();
+                transectStore.put(transect);
+
+                const groups = [
+                    [STORE_NAMES.sessions, sessions],
+                    [STORE_NAMES.animalRecords, animalRecords],
+                    [STORE_NAMES.drafts, drafts]
+                ];
+                let restoredCount = 0;
+
+                for (const [storeName, records] of groups) {
+                    const store = transaction.objectStore(storeName);
+                    for (const record of records) {
+                        if (record.deleted_by_cascade !== transectRecordId) continue;
+                        record.deleted_at = null;
+                        delete record.deleted_by_cascade;
+                        store.put(record);
+                        restoredCount += 1;
+                    }
+                }
+
+                resolve({
+                    transect_record_id: transectRecordId,
+                    restored_records: restoredCount
+                });
+            };
+
+            const checkParentTask = transect => {
+                if (!transect.task_id) {
+                    restoreChildren(transect);
+                    return;
+                }
+
+                const taskRequest = transaction.objectStore(STORE_NAMES.tasks)
+                    .get(transect.task_id);
+                taskRequest.onsuccess = () => {
+                    const task = taskRequest.result;
+                    if (!isActive(task)) {
+                        resolve(false);
+                        return;
+                    }
+
+                    if (!task.project_id) {
+                        restoreChildren(transect);
+                        return;
+                    }
+
+                    const projectRequest = transaction.objectStore(STORE_NAMES.projects)
+                        .get(task.project_id);
+                    projectRequest.onsuccess = () => {
+                        if (!isActive(projectRequest.result)) {
+                            resolve(false);
+                            return;
+                        }
+                        restoreChildren(transect);
+                    };
+                };
+            };
+
             const completeOne = () => {
                 remaining -= 1;
                 if (remaining !== 0 || finished) return;
@@ -617,51 +694,7 @@ async function restoreTransect(transectRecordId) {
                     resolve(false);
                     return;
                 }
-
-                const restoreChildren = () => {
-                    transect.deleted_at = null;
-                    transect.updated_at = nowIso();
-                    transectStore.put(transect);
-
-                    const groups = [
-                        [STORE_NAMES.sessions, results.sessions],
-                        [STORE_NAMES.animalRecords, results.animalRecords],
-                        [STORE_NAMES.drafts, results.drafts]
-                    ];
-
-                    let restoredCount = 0;
-                    for (const [storeName, records] of groups) {
-                        const store = transaction.objectStore(storeName);
-                        for (const record of records) {
-                            if (record.deleted_by_cascade === transectRecordId) {
-                                record.deleted_at = null;
-                                delete record.deleted_by_cascade;
-                                store.put(record);
-                                restoredCount += 1;
-                            }
-                        }
-                    }
-
-                    resolve({
-                        transect_record_id: transectRecordId,
-                        restored_records: restoredCount
-                    });
-                };
-
-                // 任务仍处于删除状态时，不允许单独恢复其下属样线。
-                if (transect.task_id) {
-                    const taskRequest = transaction.objectStore(STORE_NAMES.tasks).get(transect.task_id);
-                    taskRequest.onsuccess = () => {
-                        if (!isActive(taskRequest.result)) {
-                            resolve(false);
-                            return;
-                        }
-                        restoreChildren();
-                    };
-                    return;
-                }
-
-                restoreChildren();
+                checkParentTask(transect);
             };
 
             transectRequest.onsuccess = () => {
