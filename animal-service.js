@@ -320,46 +320,124 @@ async function listAnimalRecords(options = {}) {
  * animal_group 改变时不自动清除其他字段，仍执行数量校验。
  */
 async function updateAnimalRecord(recordId, changes = {}) {
-    const current = await getRecord(STORE_NAMES.animalRecords, recordId);
-    if (!isActive(current)) return false;
+    const timestamp = nowIso();
 
-    const merged = { ...current };
-    for (const field of ANIMAL_EDITABLE_FIELDS) {
-        if (Object.prototype.hasOwnProperty.call(changes, field)) {
-            merged[field] = cloneValue(changes[field]);
-        }
-    }
+    const storeNames = [
+        STORE_NAMES.animalRecords,
+        STORE_NAMES.sessions,
+        STORE_NAMES.counters,
+        STORE_NAMES.reservedEventIds
+    ];
 
-    const targetSession = await validateSession(merged.session_id);
-    const normalized = normalizeAnimalRecord(merged, targetSession.session_id);
-    const sessionChanged = targetSession.session_id !== current.session_id;
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const counterStore = transaction.objectStore(STORE_NAMES.counters);
+        const reservationStore = transaction.objectStore(STORE_NAMES.reservedEventIds);
 
-    let nextEventId = current.event_id;
-    if (sessionChanged) {
-        nextEventId = await allocateEventId(targetSession, recordId);
-    }
+        const recordRequest = recordStore.get(recordId);
 
-    const updated = {
-        ...current,
-        ...normalized,
-        event_id: nextEventId,
-        updated_at: nowIso()
-    };
-
-    return runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
-        const store = transaction.objectStore(STORE_NAMES.animalRecords);
-        const request = store.get(recordId);
-
-        return new Promise(resolve => {
-            request.onsuccess = () => {
-                const latest = request.result;
-                if (!isActive(latest)) {
+        return new Promise((resolve, reject) => {
+            recordRequest.onsuccess = () => {
+                const current = recordRequest.result;
+                if (!isActive(current)) {
                     resolve(false);
                     return;
                 }
 
-                store.put({ ...latest, ...updated });
-                resolve({ ...latest, ...updated });
+                const merged = { ...current };
+                for (const field of ANIMAL_EDITABLE_FIELDS) {
+                    if (Object.prototype.hasOwnProperty.call(changes, field)) {
+                        merged[field] = cloneValue(changes[field]);
+                    }
+                }
+
+                if (!merged.session_id) {
+                    reject(new Error('动物记录必须归属一个调查场次。'));
+                    return;
+                }
+
+                const targetSessionRequest = sessionStore.get(merged.session_id);
+
+                targetSessionRequest.onsuccess = () => {
+                    const targetSession = targetSessionRequest.result;
+
+                    if (!isActive(targetSession)) {
+                        reject(new Error('所选调查场次不存在或已删除，不能保存动物记录。'));
+                        return;
+                    }
+
+                    if (
+                        !targetSession.survey_date ||
+                        !targetSession.system_code_snapshot ||
+                        !targetSession.session_number
+                    ) {
+                        reject(new Error(
+                            '调查场次缺少日期、样线系统识别码或场次编号，无法生成事件编号。'
+                        ));
+                        return;
+                    }
+
+                    let normalized;
+                    try {
+                        normalized = normalizeAnimalRecord(
+                            merged,
+                            targetSession.session_id
+                        );
+                    } catch (error) {
+                        reject(error);
+                        return;
+                    }
+
+                    const sessionChanged =
+                        targetSession.session_id !== current.session_id;
+
+                    const saveUpdatedRecord = eventId => {
+                        const updated = {
+                            ...current,
+                            ...normalized,
+                            event_id: eventId,
+                            updated_at: timestamp
+                        };
+
+                        recordStore.put(updated);
+                        resolve(updated);
+                    };
+
+                    if (!sessionChanged) {
+                        // 普通字段修改不重新分配事件编号。
+                        saveUpdatedRecord(current.event_id);
+                        return;
+                    }
+
+                    const counterKey = `event_number:${targetSession.session_id}`;
+                    const counterRequest = counterStore.get(counterKey);
+
+                    counterRequest.onsuccess = () => {
+                        const sequence = (counterRequest.result?.value ?? 0) + 1;
+                        let eventId;
+
+                        try {
+                            eventId = makeEventId(targetSession, sequence);
+                        } catch (error) {
+                            reject(error);
+                            return;
+                        }
+
+                        // 新编号预留、计数器递增和动物记录迁移在同一事务中完成。
+                        reservationStore.add({
+                            event_id: eventId,
+                            record_id: recordId,
+                            reserved_at: timestamp
+                        });
+                        counterStore.put({
+                            key: counterKey,
+                            value: sequence
+                        });
+
+                        saveUpdatedRecord(eventId);
+                    };
+                };
             };
         });
     });
