@@ -241,6 +241,9 @@ async function createAnimalRecord(input = {}) {
 
     const storeNames = [
         STORE_NAMES.sessions,
+        STORE_NAMES.transects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.projects,
         STORE_NAMES.counters,
         STORE_NAMES.reservedEventIds,
         STORE_NAMES.animalRecords
@@ -268,12 +271,8 @@ async function createAnimalRecord(input = {}) {
 
         sessionRequest.onsuccess = () => {
             const session = sessionRequest.result;
-            if (!isActive(session)) {
-                transaction.abort();
-                return;
-            }
-
             if (
+                !isActive(session) ||
                 !session.survey_date ||
                 !session.system_code_snapshot ||
                 !session.session_number
@@ -282,23 +281,58 @@ async function createAnimalRecord(input = {}) {
                 return;
             }
 
-            const counterRequest = counterStore.get(counterKey);
-            counterRequest.onsuccess = () => {
-                const sequence = (counterRequest.result?.value ?? 0) + 1;
-                const eventId = makeEventId(session, sequence);
-                record.event_id = eventId;
+            const transectRequest = transectStore.get(session.transect_record_id);
+            transectRequest.onsuccess = () => {
+                const transect = transectRequest.result;
+                if (!isActive(transect)) {
+                    transaction.abort();
+                    return;
+                }
 
-                // 编号预留、计数器递增和正式动物记录写入属于同一事务。
-                reservationStore.add({
-                    event_id: eventId,
-                    record_id: recordId,
-                    reserved_at: timestamp
-                });
-                counterStore.put({
-                    key: counterKey,
-                    value: sequence
-                });
-                animalStore.add(record);
+                const createRecord = () => {
+                    const counterRequest = counterStore.get(counterKey);
+                    counterRequest.onsuccess = () => {
+                        const sequence = (counterRequest.result?.value ?? 0) + 1;
+                        const eventId = makeEventId(session, sequence);
+                        record.event_id = eventId;
+
+                        reservationStore.add({
+                            event_id: eventId,
+                            record_id: recordId,
+                            reserved_at: timestamp
+                        });
+                        counterStore.put({ key: counterKey, value: sequence });
+                        animalStore.add(record);
+                    };
+                };
+
+                if (!transect.task_id) {
+                    createRecord();
+                    return;
+                }
+
+                const taskRequest = taskStore.get(transect.task_id);
+                taskRequest.onsuccess = () => {
+                    const task = taskRequest.result;
+                    if (!isActive(task)) {
+                        transaction.abort();
+                        return;
+                    }
+
+                    if (!task.project_id) {
+                        createRecord();
+                        return;
+                    }
+
+                    const projectRequest = projectStore.get(task.project_id);
+                    projectRequest.onsuccess = () => {
+                        if (!isActive(projectRequest.result)) {
+                            transaction.abort();
+                            return;
+                        }
+                        createRecord();
+                    };
+                };
             };
         };
 
