@@ -518,6 +518,8 @@ async function softDeleteSession(sessionId) {
 /** 恢复场次及本次由该场次级联删除的动物记录和草稿。 */
 async function restoreSession(sessionId) {
     const storeNames = [
+        STORE_NAMES.projects,
+        STORE_NAMES.tasks,
         STORE_NAMES.transects,
         STORE_NAMES.sessions,
         STORE_NAMES.animalRecords,
@@ -538,52 +540,91 @@ async function restoreSession(sessionId) {
             let records = [];
             let drafts = [];
 
+            const restoreSessionRecords = () => {
+                session.deleted_at = null;
+                session.updated_at = nowIso();
+                sessionStore.put(session);
+
+                let restoredCount = 0;
+                const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
+                for (const record of records) {
+                    if (
+                        record.deleted_by_cascade !== sessionId ||
+                        record.session_id !== sessionId
+                    ) continue;
+                    record.deleted_at = null;
+                    delete record.deleted_by_cascade;
+                    recordStore.put(record);
+                    restoredCount += 1;
+                }
+
+                const draftStore = transaction.objectStore(STORE_NAMES.drafts);
+                for (const draft of drafts) {
+                    if (
+                        draft.deleted_by_cascade !== sessionId ||
+                        draft.session_id !== sessionId
+                    ) continue;
+                    draft.deleted_at = null;
+                    delete draft.deleted_by_cascade;
+                    draftStore.put(draft);
+                    restoredCount += 1;
+                }
+
+                resolve({ session_id: sessionId, restored_records: restoredCount });
+            };
+
+            const checkTaskAndProject = transect => {
+                if (!transect.task_id) {
+                    restoreSessionRecords();
+                    return;
+                }
+
+                const taskRequest = transaction.objectStore(STORE_NAMES.tasks)
+                    .get(transect.task_id);
+                taskRequest.onsuccess = () => {
+                    const task = taskRequest.result;
+                    if (!isActive(task)) {
+                        resolve(false);
+                        return;
+                    }
+
+                    if (!task.project_id) {
+                        restoreSessionRecords();
+                        return;
+                    }
+
+                    const projectRequest = transaction.objectStore(STORE_NAMES.projects)
+                        .get(task.project_id);
+                    projectRequest.onsuccess = () => {
+                        if (!isActive(projectRequest.result)) {
+                            resolve(false);
+                            return;
+                        }
+                        restoreSessionRecords();
+                    };
+                };
+            };
+
+            const checkTransect = () => {
+                const transectRequest = transaction.objectStore(STORE_NAMES.transects)
+                    .get(session.transect_record_id);
+                transectRequest.onsuccess = () => {
+                    const transect = transectRequest.result;
+                    if (!isActive(transect)) {
+                        resolve(false);
+                        return;
+                    }
+                    checkTaskAndProject(transect);
+                };
+            };
+
             const finish = () => {
                 if (!sessionLoaded || !recordsLoaded || !draftsLoaded) return;
                 if (!session?.deleted_at) {
                     resolve(false);
                     return;
                 }
-
-                const transectRequest = transaction.objectStore(STORE_NAMES.transects)
-                    .get(session.transect_record_id);
-
-                transectRequest.onsuccess = () => {
-                    if (!isActive(transectRequest.result)) {
-                        resolve(false);
-                        return;
-                    }
-
-                    session.deleted_at = null;
-                    session.updated_at = nowIso();
-                    sessionStore.put(session);
-
-                    let restoredCount = 0;
-                    const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
-                    for (const record of records) {
-                        if (record.deleted_by_cascade === sessionId) {
-                            record.deleted_at = null;
-                            delete record.deleted_by_cascade;
-                            recordStore.put(record);
-                            restoredCount += 1;
-                        }
-                    }
-
-                    const draftStore = transaction.objectStore(STORE_NAMES.drafts);
-                    for (const draft of drafts) {
-                        if (draft.deleted_by_cascade === sessionId) {
-                            draft.deleted_at = null;
-                            delete draft.deleted_by_cascade;
-                            draftStore.put(draft);
-                            restoredCount += 1;
-                        }
-                    }
-
-                    resolve({
-                        session_id: sessionId,
-                        restored_records: restoredCount
-                    });
-                };
+                checkTransect();
             };
 
             sessionRequest.onsuccess = () => {
