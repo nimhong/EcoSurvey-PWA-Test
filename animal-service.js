@@ -338,7 +338,6 @@ async function listAnimalRecords(options = {}) {
  */
 async function updateAnimalRecord(recordId, changes = {}) {
     const timestamp = nowIso();
-
     const storeNames = [
         STORE_NAMES.animalRecords,
         STORE_NAMES.sessions,
@@ -352,9 +351,11 @@ async function updateAnimalRecord(recordId, changes = {}) {
     return runTransaction(storeNames, 'readwrite', transaction => {
         const recordStore = transaction.objectStore(STORE_NAMES.animalRecords);
         const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
         const counterStore = transaction.objectStore(STORE_NAMES.counters);
         const reservationStore = transaction.objectStore(STORE_NAMES.reservedEventIds);
-
         const recordRequest = recordStore.get(recordId);
 
         return new Promise((resolve, reject) => {
@@ -378,23 +379,18 @@ async function updateAnimalRecord(recordId, changes = {}) {
                 }
 
                 const targetSessionRequest = sessionStore.get(merged.session_id);
-
                 targetSessionRequest.onsuccess = () => {
                     const targetSession = targetSessionRequest.result;
-
                     if (!isActive(targetSession)) {
                         reject(new Error('所选调查场次不存在或已删除，不能保存动物记录。'));
                         return;
                     }
-
                     if (
                         !targetSession.survey_date ||
                         !targetSession.system_code_snapshot ||
                         !targetSession.session_number
                     ) {
-                        reject(new Error(
-                            '调查场次缺少日期、样线系统识别码或场次编号，无法生成事件编号。'
-                        ));
+                        reject(new Error('调查场次缺少日期、样线系统识别码或场次编号，无法生成事件编号。'));
                         return;
                     }
 
@@ -406,40 +402,16 @@ async function updateAnimalRecord(recordId, changes = {}) {
                             return;
                         }
 
-                        const continueWithTask = task => {
-                            if (!isActive(task)) {
-                                reject(new Error('所属任务不存在或已删除，不能保存动物记录。'));
-                                return;
-                            }
-                            if (!task.project_id) {
-                                continueUpdate();
-                                return;
-                            }
-                            const projectRequest = projectStore.get(task.project_id);
-                            projectRequest.onsuccess = () => {
-                                if (!isActive(projectRequest.result)) {
-                                    reject(new Error('所属项目不存在或已删除，不能保存动物记录。'));
-                                    return;
-                                }
-                                continueUpdate();
-                            };
-                        };
-
-                        const continueUpdate = () => {
+                        const continueAfterParentChecks = () => {
                             let normalized;
                             try {
-                                normalized = normalizeAnimalRecord(
-                                    merged,
-                                    targetSession.session_id
-                                );
+                                normalized = normalizeAnimalRecord(merged, targetSession.session_id);
                             } catch (error) {
                                 reject(error);
                                 return;
                             }
 
-                            const sessionChanged =
-                                targetSession.session_id !== current.session_id;
-
+                            const sessionChanged = targetSession.session_id !== current.session_id;
                             const saveUpdatedRecord = eventId => {
                                 const updated = {
                                     ...current,
@@ -478,72 +450,31 @@ async function updateAnimalRecord(recordId, changes = {}) {
                         };
 
                         if (!transect.task_id) {
-                            continueUpdate();
+                            continueAfterParentChecks();
                             return;
                         }
+
                         const taskRequest = taskStore.get(transect.task_id);
-                        taskRequest.onsuccess = () => continueWithTask(taskRequest.result);
-                    };
-                    return;
+                        taskRequest.onsuccess = () => {
+                            const task = taskRequest.result;
+                            if (!isActive(task)) {
+                                reject(new Error('所属任务不存在或已删除，不能保存动物记录。'));
+                                return;
+                            }
+                            if (!task.project_id) {
+                                continueAfterParentChecks();
+                                return;
+                            }
 
-                    let normalized;
-                    try {
-                        normalized = normalizeAnimalRecord(
-                            merged,
-                            targetSession.session_id
-                        );
-                    } catch (error) {
-                        reject(error);
-                        return;
-                    }
-
-                    const sessionChanged =
-                        targetSession.session_id !== current.session_id;
-
-                    const saveUpdatedRecord = eventId => {
-                        const updated = {
-                            ...current,
-                            ...normalized,
-                            event_id: eventId,
-                            updated_at: timestamp
+                            const projectRequest = projectStore.get(task.project_id);
+                            projectRequest.onsuccess = () => {
+                                if (!isActive(projectRequest.result)) {
+                                    reject(new Error('所属项目不存在或已删除，不能保存动物记录。'));
+                                    return;
+                                }
+                                continueAfterParentChecks();
+                            };
                         };
-
-                        recordStore.put(updated);
-                        resolve(updated);
-                    };
-
-                    if (!sessionChanged) {
-                        // 普通字段修改不重新分配事件编号。
-                        saveUpdatedRecord(current.event_id);
-                        return;
-                    }
-
-                    const counterKey = `event_number:${targetSession.session_id}`;
-                    const counterRequest = counterStore.get(counterKey);
-
-                    counterRequest.onsuccess = () => {
-                        const sequence = (counterRequest.result?.value ?? 0) + 1;
-                        let eventId;
-
-                        try {
-                            eventId = makeEventId(targetSession, sequence);
-                        } catch (error) {
-                            reject(error);
-                            return;
-                        }
-
-                        // 新编号预留、计数器递增和动物记录迁移在同一事务中完成。
-                        reservationStore.add({
-                            event_id: eventId,
-                            record_id: recordId,
-                            reserved_at: timestamp
-                        });
-                        counterStore.put({
-                            key: counterKey,
-                            value: sequence
-                        });
-
-                        saveUpdatedRecord(eventId);
                     };
                 };
             };
