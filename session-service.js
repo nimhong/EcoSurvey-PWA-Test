@@ -337,9 +337,9 @@ async function listSessions(options = {}) {
  * 修改场次。
  * 日期或所属样线变化时重新分配场次编号，session_id 保持不变。
  * 场次字段配置快照只在用户明确传入 field_config_snapshot 时修改。
- *
- * 动物记录的 event_id 需要在动物记录模块中统一重新编号；
- * 本接口暂不直接改写动物记录，避免在该模块重复实现事件编号规则。
+ * 日期或所属样线变化时，在同一个 IndexedDB 事务中更新场次、
+ * 永久场次编号、下属有效动物记录的事件编号及编号保留记录。
+ * 任一写入失败时，所有变更一并回滚。
  */
 async function updateSession(sessionId, changes = {}) {
     const current = await getRecord(STORE_NAMES.sessions, sessionId);
