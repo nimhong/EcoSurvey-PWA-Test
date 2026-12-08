@@ -410,6 +410,57 @@ async function restoreTask(taskId) {
             let remaining = Object.keys(requests).length + 1;
             let finished = false;
 
+            const restoreTaskRecords = () => {
+                const task = results.task;
+                const transects = results.transects.filter(record =>
+                    record.deleted_by_cascade === taskId &&
+                    record.task_id === taskId
+                );
+                const transectIds = new Set(
+                    transects.map(record => record.transect_record_id)
+                );
+
+                const sessions = results.sessions.filter(record =>
+                    record.deleted_by_cascade === taskId &&
+                    transectIds.has(record.transect_record_id)
+                );
+                const sessionIds = new Set(sessions.map(record => record.session_id));
+
+                const animalRecords = results.animalRecords.filter(record =>
+                    record.deleted_by_cascade === taskId &&
+                    sessionIds.has(record.session_id)
+                );
+                const drafts = results.drafts.filter(record =>
+                    record.deleted_by_cascade === taskId &&
+                    sessionIds.has(record.session_id)
+                );
+
+                task.deleted_at = null;
+                task.updated_at = nowIso();
+                taskStore.put(task);
+
+                const groups = [
+                    [STORE_NAMES.transects, transects],
+                    [STORE_NAMES.sessions, sessions],
+                    [STORE_NAMES.animalRecords, animalRecords],
+                    [STORE_NAMES.drafts, drafts]
+                ];
+
+                let restoredCount = 0;
+                for (const [storeName, records] of groups) {
+                    const store = transaction.objectStore(storeName);
+                    for (const record of records) {
+                        if (record.deleted_by_cascade !== taskId) continue;
+                        record.deleted_at = null;
+                        delete record.deleted_by_cascade;
+                        store.put(record);
+                        restoredCount += 1;
+                    }
+                }
+
+                resolve({ task_id: taskId, restored_records: restoredCount });
+            };
+
             const completeOne = () => {
                 remaining -= 1;
                 if (remaining !== 0 || finished) return;
@@ -421,9 +472,9 @@ async function restoreTask(taskId) {
                     return;
                 }
 
-                // 项目仍处于删除状态时，不允许单独恢复其下属任务。
                 if (task.project_id) {
-                    const projectRequest = transaction.objectStore(STORE_NAMES.projects).get(task.project_id);
+                    const projectRequest = transaction.objectStore(STORE_NAMES.projects)
+                        .get(task.project_id);
                     projectRequest.onsuccess = () => {
                         if (!isActive(projectRequest.result)) {
                             resolve(false);
@@ -435,37 +486,6 @@ async function restoreTask(taskId) {
                 }
 
                 restoreTaskRecords();
-
-                function restoreTaskRecords() {
-                    task.deleted_at = null;
-                    task.updated_at = nowIso();
-                    taskStore.put(task);
-
-                    const groups = [
-                        [STORE_NAMES.transects, results.transects],
-                        [STORE_NAMES.sessions, results.sessions],
-                        [STORE_NAMES.animalRecords, results.animalRecords],
-                        [STORE_NAMES.drafts, results.drafts]
-                    ];
-
-                    let restoredCount = 0;
-                    for (const [storeName, records] of groups) {
-                        const store = transaction.objectStore(storeName);
-                        for (const record of records) {
-                            if (record.deleted_by_cascade === taskId) {
-                                record.deleted_at = null;
-                                delete record.deleted_by_cascade;
-                                store.put(record);
-                                restoredCount += 1;
-                            }
-                        }
-                    }
-
-                    resolve({
-                        task_id: taskId,
-                        restored_records: restoredCount
-                    });
-                }
             };
 
             taskRequest.onsuccess = () => {
