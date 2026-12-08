@@ -272,36 +272,44 @@ async function updateTransect(transectRecordId, changes = {}) {
         }
     }
 
-    merged.task_id = await validateTask(merged.task_id ?? null);
-    merged.transect_code = await ensureTransectCodeAvailable({
-        transectCode: merged.transect_code,
-        taskId: merged.task_id,
-        excludeTransectId: transectRecordId
-    });
+    // task_id 允许为空；非空时在最终写入事务内检查任务及项目状态。
+    merged.task_id =
+        merged.task_id === null || merged.task_id === undefined || merged.task_id === ''
+            ? null
+            : merged.task_id;
+
+    merged.transect_code = requiredText(merged.transect_code, '样线编号');
     merged.transect_name = normalizeOptionalText(merged.transect_name);
     merged.remark = normalizeOptionalText(merged.remark);
     merged.sort_order = Number.isFinite(merged.sort_order) ? merged.sort_order : 0;
     merged.updated_at = nowIso();
 
-    const newTaskId = merged.task_id ?? null;
-    const storeNames = [STORE_NAMES.transects, STORE_NAMES.tasks];
+    const newTaskId = merged.task_id;
+    const storeNames = [
+        STORE_NAMES.transects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.projects
+    ];
 
     return runTransaction(storeNames, 'readwrite', transaction => {
         const transectStore = transaction.objectStore(STORE_NAMES.transects);
         const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
         const request = transectStore.get(transectRecordId);
+        const allRequest = transectStore.getAll();
 
         return new Promise(resolve => {
-            const allRequest = transectStore.getAll();
-            let latestRecord;
+            const latestRecord = null;
+            let latest;
             let allRecords;
             let latestLoaded = false;
             let allLoaded = false;
+            let parentCheckStarted = false;
 
             const tryUpdate = () => {
                 if (!latestLoaded || !allLoaded) return;
 
-                if (!isActive(latestRecord)) {
+                if (!isActive(latest)) {
                     resolve(false);
                     return;
                 }
@@ -316,29 +324,53 @@ async function updateTransect(transectRecordId, changes = {}) {
                     return;
                 }
 
-                transectStore.put({ ...latestRecord, ...merged });
+                const saveTransect = () => {
+                    const updated = { ...latest, ...merged };
+                    transectStore.put(updated);
+                    resolve(updated);
+                };
 
-                // 归属调整到任务时，目标任务自动恢复为进行中。
-                if (newTaskId) {
-                    const targetRequest = taskStore.get(newTaskId);
-                    targetRequest.onsuccess = () => {
-                        const targetTask = targetRequest.result;
-                        if (!isActive(targetTask)) {
-                            transaction.abort();
-                            return;
-                        }
+                if (!newTaskId) {
+                    saveTransect();
+                    return;
+                }
+
+                if (parentCheckStarted) return;
+                parentCheckStarted = true;
+
+                const targetRequest = taskStore.get(newTaskId);
+                targetRequest.onsuccess = () => {
+                    const targetTask = targetRequest.result;
+                    if (!isActive(targetTask)) {
+                        transaction.abort();
+                        return;
+                    }
+
+                    const saveAfterProjectCheck = () => {
                         targetTask.status = '进行中';
                         targetTask.updated_at = merged.updated_at;
                         taskStore.put(targetTask);
+                        saveTransect();
                     };
-                }
 
-                // 原任务不因移出一条样线而自动改变状态。
-                resolve({ ...latestRecord, ...merged });
+                    if (!targetTask.project_id) {
+                        saveAfterProjectCheck();
+                        return;
+                    }
+
+                    const projectRequest = projectStore.get(targetTask.project_id);
+                    projectRequest.onsuccess = () => {
+                        if (!isActive(projectRequest.result)) {
+                            transaction.abort();
+                            return;
+                        }
+                        saveAfterProjectCheck();
+                    };
+                };
             };
 
             request.onsuccess = () => {
-                latestRecord = request.result;
+                latest = request.result;
                 latestLoaded = true;
                 tryUpdate();
             };
