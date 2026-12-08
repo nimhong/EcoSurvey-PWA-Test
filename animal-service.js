@@ -216,28 +216,77 @@ function normalizeAnimalRecord(input, sessionId) {
 
 /** 新增动物调查事件。 */
 async function createAnimalRecord(input = {}) {
-    const session = await validateSession(input.session_id);
-    const normalized = normalizeAnimalRecord(input, session.session_id);
+    if (!input.session_id) {
+        throw new Error('动物记录必须归属一个调查场次。');
+    }
+
+    const normalized = normalizeAnimalRecord(input, input.session_id);
     const recordId = createId();
-    const eventId = await allocateEventId(session, recordId);
     const timestamp = nowIso();
+    const counterKey = `event_number:${input.session_id}`;
+
+    const storeNames = [
+        STORE_NAMES.sessions,
+        STORE_NAMES.counters,
+        STORE_NAMES.reservedEventIds,
+        STORE_NAMES.animalRecords
+    ];
 
     const record = {
         record_id: recordId,
-        event_id: eventId,
+        event_id: null,
         ...normalized,
         created_at: timestamp,
         updated_at: timestamp,
         deleted_at: null
     };
 
-    await runTransaction(STORE_NAMES.animalRecords, 'readwrite', transaction => {
-        transaction.objectStore(STORE_NAMES.animalRecords).add(record);
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const counterStore = transaction.objectStore(STORE_NAMES.counters);
+        const reservationStore = transaction.objectStore(STORE_NAMES.reservedEventIds);
+        const animalStore = transaction.objectStore(STORE_NAMES.animalRecords);
+
+        const sessionRequest = sessionStore.get(input.session_id);
+
+        sessionRequest.onsuccess = () => {
+            const session = sessionRequest.result;
+            if (!isActive(session)) {
+                transaction.abort();
+                return;
+            }
+
+            if (
+                !session.survey_date ||
+                !session.system_code_snapshot ||
+                !session.session_number
+            ) {
+                transaction.abort();
+                return;
+            }
+
+            const counterRequest = counterStore.get(counterKey);
+            counterRequest.onsuccess = () => {
+                const sequence = (counterRequest.result?.value ?? 0) + 1;
+                const eventId = makeEventId(session, sequence);
+                record.event_id = eventId;
+
+                // 编号预留、计数器递增和正式动物记录写入属于同一事务。
+                reservationStore.add({
+                    event_id: eventId,
+                    record_id: recordId,
+                    reserved_at: timestamp
+                });
+                counterStore.put({
+                    key: counterKey,
+                    value: sequence
+                });
+                animalStore.add(record);
+            };
+        };
+
         return record;
     });
-
-    // 将正式记录保存成功作为清除对应草稿的前提。
-    return record;
 }
 
 /** 读取单条动物记录。 */
