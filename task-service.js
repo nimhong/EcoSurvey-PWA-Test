@@ -185,7 +185,12 @@ async function updateTask(taskId, changes = {}) {
         }
     }
 
-    merged.project_id = await validateProject(merged.project_id ?? null);
+    // project_id 允许为空；非空时在最终写入事务内检查项目状态。
+    merged.project_id =
+        merged.project_id === null || merged.project_id === undefined || merged.project_id === ''
+            ? null
+            : merged.project_id;
+
     merged.task_name = requiredText(merged.task_name, '任务名称');
     merged.status = normalizeStatus(merged.status);
     merged.planned_start_date = normalizeDate(merged.planned_start_date, '计划开始日期');
@@ -197,21 +202,39 @@ async function updateTask(taskId, changes = {}) {
     merged.remark = String(merged.remark ?? '').trim();
     merged.updated_at = nowIso();
 
-    return runTransaction(STORE_NAMES.tasks, 'readwrite', transaction => {
-        const store = transaction.objectStore(STORE_NAMES.tasks);
-        const request = store.get(taskId);
-        return new Promise(resolve => {
-            request.onsuccess = () => {
-                const latest = request.result;
-                if (!isActive(latest)) {
-                    resolve(false);
+    return runTransaction(
+        [STORE_NAMES.tasks, STORE_NAMES.projects],
+        'readwrite',
+        transaction => {
+            const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+            const projectStore = transaction.objectStore(STORE_NAMES.projects);
+            const taskRequest = taskStore.get(taskId);
+
+            taskRequest.onsuccess = () => {
+                const latest = taskRequest.result;
+                if (!isActive(latest)) return;
+
+                const saveTask = () => {
+                    taskStore.put({ ...latest, ...merged });
+                };
+
+                if (!merged.project_id) {
+                    saveTask();
                     return;
                 }
-                store.put({ ...latest, ...merged });
-                resolve({ ...latest, ...merged });
+
+                const projectRequest = projectStore.get(merged.project_id);
+                projectRequest.onsuccess = () => {
+                    if (!isActive(projectRequest.result)) {
+                        // 中止事务，确保项目失效时任务不会被写入。
+                        transaction.abort();
+                        return;
+                    }
+                    saveTask();
+                };
             };
-        });
-    });
+        }
+    );
 }
 
 /**
