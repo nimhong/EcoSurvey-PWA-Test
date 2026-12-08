@@ -93,6 +93,20 @@ function normalizeOptionalCount(value, label) {
     return number;
 }
 
+function normalizeOptionalDistance(value, label) {
+    if (value === undefined || value === null || value === '') return null;
+
+    const number = Number(value);
+    if (
+        !Number.isFinite(number) ||
+        number < 0 ||
+        Math.abs(number * 10 - Math.round(number * 10)) > 1e-8
+    ) {
+        throw new Error(`${label}必须为非负数，最多保留一位小数。`);
+    }
+    return Math.round(number * 10) / 10;
+}
+
 function normalizeStringArray(value, label) {
     if (value === undefined || value === null) return [];
     if (!Array.isArray(value)) {
@@ -197,9 +211,9 @@ function normalizeAnimalRecord(input, sessionId) {
         juvenile_count: normalizeOptionalCount(input.juvenile_count, '幼体数量'),
         tadpole_count: normalizeOptionalCount(input.tadpole_count, '蝌蚪数量'),
         egg_count: normalizeOptionalCount(input.egg_count, '卵数量'),
-        perpendicular_distance_m: normalizeOptionalCount(
+        perpendicular_distance_m: normalizeOptionalDistance(
             input.perpendicular_distance_m,
-            '截距'
+            '垂直距离'
         ),
         local_habitat: normalizeOptionalText(input.local_habitat),
         behavior_type: normalizeStringArray(input.behavior_type, '行为类型'),
