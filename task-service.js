@@ -147,11 +147,36 @@ function makeTaskRecord(input, timestamp, taskId = createId()) {
 
 /** 新建调查任务。project_id 可为空，表示独立任务。 */
 async function createTask(input = {}) {
-    const projectId = await validateProject(input.project_id ?? null);
+    const projectId = input.project_id ?? null;
     const timestamp = nowIso();
     const task = makeTaskRecord({ ...input, project_id: projectId }, timestamp);
-    await putRecord(STORE_NAMES.tasks, task);
-    return task;
+
+    return runTransaction(
+        [STORE_NAMES.tasks, STORE_NAMES.projects],
+        'readwrite',
+        transaction => {
+            const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+
+            if (!projectId) {
+                taskStore.add(task);
+                return task;
+            }
+
+            const projectStore = transaction.objectStore(STORE_NAMES.projects);
+            const projectRequest = projectStore.get(projectId);
+
+            return new Promise(resolve => {
+                projectRequest.onsuccess = () => {
+                    if (!isActive(projectRequest.result)) {
+                        try { transaction.abort(); } catch (_) {}
+                        return;
+                    }
+                    taskStore.add(task);
+                    resolve(task);
+                };
+            });
+        }
+    );
 }
 
 /** 读取单个任务。 */
