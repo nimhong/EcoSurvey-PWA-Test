@@ -1,0 +1,25 @@
+{
+  "name": "EcoSurvey V2 野外调查记录器",
+  "short_name": "EcoSurvey V2",
+  "description": "基于本地 IndexedDB 的野外生态调查记录工具",
+  "start_url": "./v2.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f2f6f7",
+  "theme_color": "#16535A",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
