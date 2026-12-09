@@ -77,3 +77,12 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
   .record-actions { width: 100%; justify-content: flex-start; }
   .project-dialog form { padding: 18px; }
 }
+
+.task-date-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.task-date-grid>div{min-width:0;display:grid;gap:7px}
+.project-dialog select{width:100%;min-height:40px;padding:9px 11px;border:1px solid #d7e2e4;border-radius:9px;background:#fff;color:#233746;font:inherit;font-size:14px}
+.project-dialog select:focus{outline:2px solid #7eafb0;border-color:transparent}
+.project-dialog select:disabled{background:#f4f7f7;color:#718187}
+.task-card{align-items:center}
+.task-card .record-actions{align-items:center}
+@media(max-width:620px){.task-card{align-items:flex-start;flex-direction:column}.task-card .record-actions{width:100%;justify-content:flex-start}.task-date-grid{grid-template-columns:1fr}}
