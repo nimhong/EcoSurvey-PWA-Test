@@ -108,7 +108,7 @@ function renderTasks(tasks, projects) {
     return `<article class="record-card task-card"><div class="record-main"><div class="record-title">${escapeHtml(task.task_name)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div>${task.remark ? `<div class="record-remark">${escapeHtml(task.remark)}</div>` : ''}</div><div class="record-actions"><span class="record-tag">${escapeHtml(task.status || '未开始')}</span><button class="button button-small button-secondary" data-task-action="view" data-id="${escapeHtml(task.task_id)}" type="button">查看</button><button class="button button-small button-secondary" data-task-action="edit" data-id="${escapeHtml(task.task_id)}" type="button">编辑</button><button class="button button-small button-danger" data-task-action="delete" data-id="${escapeHtml(task.task_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
-function splitPeople(value) { return String(value || '').split(/\\r?\\n/).map(v => v.trim()).filter(Boolean); }
+function splitPeople(value) { return String(value || '').split(/\r?\n/).map(v => v.trim()).filter(Boolean); }
 function fillTaskProjects(projects, selected='') {
   elements.taskProject.innerHTML = '<option value="">独立任务（不关联项目）</option>' + projects.map(p => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.project_name)}（${escapeHtml(p.project_code)}）</option>`).join('');
   elements.taskProject.value = selected || '';
@@ -119,7 +119,7 @@ function openTaskDialog(mode, task, projects) {
   fillTaskProjects(projects, task?.project_id || '');
   elements.taskStatus.value=task?.status || '未开始';
   elements.taskStartDate.value=task?.planned_start_date || ''; elements.taskEndDate.value=task?.planned_end_date || '';
-  elements.taskObservers.value=(task?.default_observers || []).join('\\n');
+  elements.taskObservers.value=(task?.default_observers || []).join('\n');
   elements.taskIdentifiers.value=(task?.default_identifiers || []).join('\\n');
   elements.taskRecorder.value=task?.default_recorder || ''; elements.taskRemark.value=task?.remark || '';
   const ro=mode==='view'; elements.taskDialogTitle.textContent=mode==='create'?'新建任务':mode==='edit'?'编辑任务':'任务详情';
