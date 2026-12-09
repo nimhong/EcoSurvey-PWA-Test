@@ -155,8 +155,21 @@
         <p class="field-config-hint">此处显示本场次创建时保存的配置，不随样线后续调整而变化。</p>
         <div id="sessionFieldConfigSnapshot"></div>
       </fieldset>
+      <section class="session-animal-panel">
+        <div class="session-animal-heading"><h3>动物事件记录</h3><button class="button button-primary button-small" data-action="add-animal-record" type="button">新增记录</button></div>
+        <div id="sessionAnimalRecords" class="record-list"></div>
+      </section>
       <p id="sessionFormError" class="form-error" role="alert"></p>
       <div class="dialog-actions"><button id="cancelSessionDialog" class="button button-secondary" type="button">取消</button><button id="saveSessionButton" class="button button-primary" type="submit">保存场次</button></div>
+    </form>
+  </dialog>
+  <dialog id="animalDialog" class="project-dialog animal-dialog">
+    <form id="animalForm" method="dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">ANIMAL EVENT</p><h2 id="animalDialogTitle">新增动物事件</h2></div><button id="closeAnimalDialog" class="icon-button" type="button" aria-label="关闭">×</button></div>
+      <input id="animalRecordId" type="hidden">
+      <div id="animalFormFields" class="animal-form-fields"></div>
+      <p id="animalFormError" class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button id="cancelAnimalDialog" class="button button-secondary" type="button">取消</button><button id="saveAnimalButton" class="button button-primary" type="submit">保存记录</button></div>
     </form>
   </dialog>
   <script type="module" src="./v2-app.js"></script>
