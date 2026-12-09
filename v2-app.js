@@ -15,6 +15,74 @@ import {
   softDeleteSession, getBeijingDate
 } from './session-service.js';
 
+
+const FIELD_CATALOG = Object.freeze({
+  batch: [
+    {key:'weather',label:'天气',template:true},
+    {key:'air_temperature',label:'气温',template:true},
+    {key:'water_temperature',label:'水温',herpetology:true},
+    {key:'humidity',label:'湿度',herpetology:true},
+    {key:'ph',label:'pH值',herpetology:true},
+    {key:'observers',label:'调查人员',template:true},
+    {key:'identifiers',label:'物种鉴定人员',template:true},
+    {key:'recorder',label:'记录员',template:true},
+    {key:'transect_code_snapshot',label:'样线编号',template:true},
+    {key:'main_habitat',label:'主要生境类型',template:true},
+    {key:'disturbance_type',label:'人为干扰类型',template:true},
+    {key:'disturbance_level',label:'人为干扰强度',template:true}
+  ],
+  record: [
+    {key:'animal_group',label:'动物类群',fixed:true,required:true},
+    {key:'subject',label:'调查对象',fixed:true},
+    {key:'total_count',label:'个体总数',fixed:true},
+    {key:'male_count',label:'雄性数量',fixed:true},
+    {key:'female_count',label:'雌性数量',fixed:true},
+    {key:'juvenile_count',label:'幼体数量',fixed:true},
+    {key:'adult_count',label:'成体数量',herpetology:true},
+    {key:'subadult_count',label:'亚成体数量',herpetology:true},
+    {key:'tadpole_count',label:'蝌蚪数量',herpetology:true},
+    {key:'egg_count',label:'卵数量',herpetology:true},
+    {key:'perpendicular_distance_m',label:'截距（m）',template:true},
+    {key:'local_habitat',label:'局部生境',template:true},
+    {key:'behavior_type',label:'行为类型',herpetology:true},
+    {key:'evidence_type',label:'证据类型'}
+  ]
+});
+const FIELD_TEMPLATE_DEFAULTS = Object.freeze({
+  general: {batch:['weather','air_temperature','observers','identifiers','recorder','transect_code_snapshot','main_habitat','disturbance_type','disturbance_level'],record:['animal_group','subject','total_count','male_count','female_count','juvenile_count','perpendicular_distance_m','local_habitat','remark']},
+  herpetology: {batch:['weather','air_temperature','water_temperature','humidity','ph','observers','identifiers','recorder','transect_code_snapshot','main_habitat','disturbance_type','disturbance_level'],record:['animal_group','subject','total_count','male_count','female_count','juvenile_count','adult_count','subadult_count','tadpole_count','egg_count','perpendicular_distance_m','local_habitat','behavior_type','remark']},
+  blank: {batch:[],record:['animal_group','subject','total_count','male_count','female_count','juvenile_count']}
+});
+function makeFieldConfig(template='general', existing=null) {
+  const base=FIELD_TEMPLATE_DEFAULTS[template]||FIELD_TEMPLATE_DEFAULTS.general;
+  const config={version:1,template,batch:{},record:{}};
+  for(const group of ['batch','record']){
+    for(const field of FIELD_CATALOG[group]){
+      const enabled=base[group].includes(field.key);
+      config[group][field.key]=existing?.[group]?.[field.key]
+        ? {...existing[group][field.key]}
+        : {enabled:field.fixed?true:enabled,required:field.fixed?Boolean(field.required):false};
+      if(field.fixed){config[group][field.key].enabled=true;config[group][field.key].required=Boolean(field.required);}
+    }
+  }
+  return config;
+}
+function renderFieldConfig(config) {
+  const root=elements.taskFieldConfigGroups;
+  root.innerHTML=['batch','record'].map(group=>`<section class="field-config-group"><h4>${group==='batch'?'调查场次字段':'动物事件字段'}</h4><div class="field-config-list">${FIELD_CATALOG[group].map(field=>{
+    const setting=config[group][field.key], fixed=Boolean(field.fixed);
+    return `<div class="field-config-row"><label class="field-config-enable"><input type="checkbox" data-field-group="${group}" data-field-key="${field.key}" data-field-prop="enabled" ${setting.enabled?'checked':''} ${fixed?'disabled':''}><span>${field.label}${fixed?'（固定）':''}</span></label><label class="field-config-required"><input type="checkbox" data-field-group="${group}" data-field-key="${field.key}" data-field-prop="required" ${setting.required?'checked':''} ${fixed?'disabled':''} ${!setting.enabled||fixed?'disabled':''}>必填</label></div>`;
+  }).join('')}</div></section>`).join('');
+}
+function readFieldConfig() {
+  const config=makeFieldConfig(elements.taskFieldTemplate.value);
+  for(const input of elements.taskFieldConfigGroups.querySelectorAll('input[data-field-group]')){
+    const {fieldGroup,fieldKey,fieldProp}=input.dataset;
+    config[fieldGroup][fieldKey][fieldProp]=input.checked;
+  }
+  return config;
+}
+
 const $ = id => document.getElementById(id);
 
 const elements = {
@@ -46,6 +114,7 @@ const elements = {
   taskObservers: $('taskObservers'), taskIdentifiers: $('taskIdentifiers'),
   taskRecorder: $('taskRecorder'), taskRemark: $('taskRemark'),
   taskFormError: $('taskFormError'), saveTask: $('saveTaskButton'),
+  taskFieldTemplate: $('taskFieldTemplate'), taskFieldConfigGroups: $('taskFieldConfigGroups'),
   dialog: $('projectDialog'),
   form: $('projectForm'),
   dialogTitle: $('projectDialogTitle'),
@@ -143,6 +212,10 @@ function openTaskDialog(mode, task, projects) {
   elements.taskObservers.value=(task?.default_observers || []).join('\n');
   elements.taskIdentifiers.value=(task?.default_identifiers || []).join('\n');
   elements.taskRecorder.value=task?.default_recorder || ''; elements.taskRemark.value=task?.remark || '';
+  const fieldConfig=task?.field_config;
+  const template=fieldConfig?.template || 'general';
+  elements.taskFieldTemplate.value=FIELD_TEMPLATE_DEFAULTS[template]?template:'general';
+  renderFieldConfig(makeFieldConfig(elements.taskFieldTemplate.value,fieldConfig));
   const ro=mode==='view'; elements.taskDialogTitle.textContent=mode==='create'?'新建任务':mode==='edit'?'编辑任务':'任务详情';
   elements.saveTask.hidden=ro; elements.saveTask.textContent=mode==='edit'?'保存修改':'保存任务';
   for(const el of elements.taskForm.querySelectorAll('input:not([type="hidden"]),textarea,select')) el.disabled=ro;
@@ -168,7 +241,7 @@ async function saveTask(event){
   const data={task_name:elements.taskName.value,project_id:elements.taskProject.value || null,status:elements.taskStatus.value,
     planned_start_date:elements.taskStartDate.value || null,planned_end_date:elements.taskEndDate.value || null,
     default_observers:splitPeople(elements.taskObservers.value),default_identifiers:splitPeople(elements.taskIdentifiers.value),
-    default_recorder:elements.taskRecorder.value,remark:elements.taskRemark.value};
+    default_recorder:elements.taskRecorder.value,remark:elements.taskRemark.value,field_config:readFieldConfig()};
   try{
     if(taskDialogMode==='edit'){const r=await updateTask(elements.taskId.value,data);if(!r)throw Error('任务不存在或已删除，无法修改。');}
     else await createTask(data);
@@ -460,6 +533,13 @@ $('cancelTransectDialog').addEventListener('click',closeTransectDialog);
 $('closeSessionDialog').addEventListener('click',closeSessionDialog);
 $('cancelSessionDialog').addEventListener('click',closeSessionDialog);
 elements.tasks.addEventListener('click', event => { const b=event.target.closest('button[data-task-action][data-id]'); if(b) handleTaskAction(b.dataset.taskAction,b.dataset.id); });
+elements.taskFieldTemplate.addEventListener('change',()=>renderFieldConfig(makeFieldConfig(elements.taskFieldTemplate.value)));
+elements.taskFieldConfigGroups.addEventListener('change',event=>{
+  const input=event.target.closest('input[data-field-group][data-field-prop="enabled"]');
+  if(!input)return;
+  const required=elements.taskFieldConfigGroups.querySelector(`input[data-field-group="${input.dataset.fieldGroup}"][data-field-key="${input.dataset.fieldKey}"][data-field-prop="required"]`);
+  if(required){required.disabled=!input.checked;if(!input.checked)required.checked=false;}
+});
 elements.taskForm.addEventListener('submit', saveTask);
 $('closeTaskDialog').addEventListener('click', closeTaskDialog);
 $('cancelTaskDialog').addEventListener('click', closeTaskDialog);
