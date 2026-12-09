@@ -50,7 +50,7 @@
     </section>
 
     <section class="data-section">
-      <div class="section-heading"><div><p class="eyebrow">03 · TRANSECTS</p><h2>样线</h2></div><span id="transectMeta" class="section-meta"></span></div>
+      <div class="section-heading"><div><p class="eyebrow">03 · TRANSECTS</p><h2>样线</h2></div><div class="section-actions"><span id="transectMeta" class="section-meta"></span><button id="addTransectButton" class="button button-primary" type="button">新建样线</button></div></div>
       <div id="transectsList" class="record-list"></div>
     </section>
 
@@ -102,6 +102,33 @@
       <label for="taskRemark">备注</label><textarea id="taskRemark" rows="3" maxlength="2000"></textarea>
       <p id="taskFormError" class="form-error" role="alert"></p>
       <div class="dialog-actions"><button id="cancelTaskDialog" class="button button-secondary" type="button">取消</button><button id="saveTaskButton" class="button button-primary" type="submit">保存任务</button></div>
+    </form>
+  </dialog>
+  <dialog id="transectDialog" class="project-dialog">
+    <form id="transectForm" method="dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">TRANSECT MANAGEMENT</p><h2 id="transectDialogTitle">新建样线</h2></div><button id="closeTransectDialog" class="icon-button" type="button" aria-label="关闭">×</button></div>
+      <input id="transectId" type="hidden">
+      <label for="transectCode">样线编号 <span>*</span></label><input id="transectCode" type="text" maxlength="100" required autocomplete="off">
+      <label for="transectName">样线名称</label><input id="transectName" type="text" maxlength="200" autocomplete="off">
+      <label for="transectTask">所属任务</label><select id="transectTask"><option value="">独立样线</option></select>
+      <label for="transectRemark">备注</label><textarea id="transectRemark" rows="3" maxlength="2000"></textarea>
+      <p id="transectFormError" class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button id="cancelTransectDialog" class="button button-secondary" type="button">取消</button><button id="saveTransectButton" class="button button-primary" type="submit">保存样线</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="sessionDialog" class="project-dialog">
+    <form id="sessionForm" method="dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">SURVEY SESSION</p><h2 id="sessionDialogTitle">调查场次</h2></div><button id="closeSessionDialog" class="icon-button" type="button" aria-label="关闭">×</button></div>
+      <input id="sessionId" type="hidden"><input id="sessionTransectId" type="hidden">
+      <label for="sessionDate">调查日期 <span>*</span></label><input id="sessionDate" type="date" required>
+      <label for="sessionObservers">调查人员</label><textarea id="sessionObservers" rows="2" placeholder="每行填写一人"></textarea>
+      <label for="sessionIdentifiers">物种鉴定人员</label><textarea id="sessionIdentifiers" rows="2" placeholder="每行填写一人"></textarea>
+      <label for="sessionRecorder">记录员</label><input id="sessionRecorder" type="text" maxlength="100">
+      <label for="sessionWeather">天气</label><input id="sessionWeather" type="text" maxlength="100">
+      <label for="sessionRemark">备注</label><textarea id="sessionRemark" rows="3" maxlength="2000"></textarea>
+      <p id="sessionFormError" class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button id="cancelSessionDialog" class="button button-secondary" type="button">取消</button><button id="saveSessionButton" class="button button-primary" type="submit">保存场次</button></div>
     </form>
   </dialog>
   <script type="module" src="./v2-app.js"></script>
