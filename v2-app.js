@@ -68,16 +68,15 @@ function makeFieldConfig(template='general', existing=null) {
   }
   return config;
 }
-function renderFieldConfig(config) {
-  const root=elements.taskFieldConfigGroups;
+function renderFieldConfig(config, root=elements.taskFieldConfigGroups) {
   root.innerHTML=['batch','record'].map(group=>`<section class="field-config-group"><h4>${group==='batch'?'调查场次字段':'动物事件字段'}</h4><div class="field-config-list">${FIELD_CATALOG[group].map(field=>{
     const setting=config[group][field.key], fixed=Boolean(field.fixed);
     return `<div class="field-config-row"><label class="field-config-enable"><input type="checkbox" data-field-group="${group}" data-field-key="${field.key}" data-field-prop="enabled" ${setting.enabled?'checked':''} ${fixed?'disabled':''}><span>${field.label}${fixed?'（固定）':''}</span></label><label class="field-config-required"><input type="checkbox" data-field-group="${group}" data-field-key="${field.key}" data-field-prop="required" ${setting.required?'checked':''} ${fixed?'disabled':''} ${!setting.enabled||fixed?'disabled':''}>必填</label></div>`;
   }).join('')}</div></section>`).join('');
 }
-function readFieldConfig() {
-  const config=makeFieldConfig(elements.taskFieldTemplate.value);
-  for(const input of elements.taskFieldConfigGroups.querySelectorAll('input[data-field-group]')){
+function readFieldConfig(templateElement=elements.taskFieldTemplate, root=elements.taskFieldConfigGroups) {
+  const config=makeFieldConfig(templateElement.value);
+  for(const input of root.querySelectorAll('input[data-field-group]')){
     const {fieldGroup,fieldKey,fieldProp}=input.dataset;
     config[fieldGroup][fieldKey][fieldProp]=input.checked;
   }
@@ -102,6 +101,7 @@ const elements = {
   transectCode: $('transectCode'), transectName: $('transectName'),
   transectTask: $('transectTask'), transectRemark: $('transectRemark'),
   transectFormError: $('transectFormError'), saveTransect: $('saveTransectButton'),
+  transectFieldTemplate: $('transectFieldTemplate'), transectFieldConfigGroups: $('transectFieldConfigGroups'),
   sessionDialog: $('sessionDialog'), sessionForm: $('sessionForm'),
   sessionDialogTitle: $('sessionDialogTitle'), sessionId: $('sessionId'),
   sessionTransectId: $('sessionTransectId'), sessionDate: $('sessionDate'),
@@ -131,6 +131,7 @@ const elements = {
 let projectDialogMode = 'create';
 let taskDialogMode = 'create';
 let transectDialogMode = 'create';
+let transectDialogTasks = [];
 let sessionDialogMode = 'create';
 
 function escapeHtml(value) {
@@ -256,13 +257,25 @@ function fillTransectTasks(tasks, selected='') {
   elements.transectTask.innerHTML = '<option value="">独立样线</option>' + tasks.map(t => `<option value="${escapeHtml(t.task_id)}">${escapeHtml(t.task_name)}</option>`).join('');
   elements.transectTask.value = selected || '';
 }
+function getTransectDefaultFieldConfig(taskId, transect=null) {
+  if (transect?.field_config) return transect.field_config;
+  const task = transectDialogTasks.find(item => item.task_id === taskId);
+  return task?.field_config || makeFieldConfig('general');
+}
+function renderTransectFieldConfig(config) {
+  const template = config?.template || 'general';
+  elements.transectFieldTemplate.value = FIELD_TEMPLATE_DEFAULTS[template] ? template : 'general';
+  renderFieldConfig(makeFieldConfig(elements.transectFieldTemplate.value, config), elements.transectFieldConfigGroups);
+}
 function openTransectDialog(mode, transect=null, tasks=[]) {
-  transectDialogMode=mode; elements.transectForm.reset(); elements.transectFormError.textContent='';
+  transectDialogMode=mode; transectDialogTasks=tasks;
+  elements.transectForm.reset(); elements.transectFormError.textContent='';
   elements.transectId.value=transect?.transect_record_id || '';
   elements.transectCode.value=transect?.transect_code || '';
   elements.transectName.value=transect?.transect_name || '';
   elements.transectRemark.value=transect?.remark || '';
   fillTransectTasks(tasks, transect?.task_id || '');
+  renderTransectFieldConfig(getTransectDefaultFieldConfig(transect?.task_id || '', transect));
   const ro=mode==='view';
   elements.transectDialogTitle.textContent=mode==='create'?'新建样线':mode==='edit'?'编辑样线':'样线详情';
   elements.saveTransect.hidden=ro; elements.saveTransect.textContent=mode==='edit'?'保存修改':'保存样线';
@@ -309,7 +322,8 @@ async function saveTransect(event){
   event.preventDefault(); if(transectDialogMode==='view')return;
   elements.saveTransect.disabled=true;elements.transectFormError.textContent='';
   const data={transect_code:elements.transectCode.value,transect_name:elements.transectName.value,
-    task_id:elements.transectTask.value||null,remark:elements.transectRemark.value};
+    task_id:elements.transectTask.value||null,remark:elements.transectRemark.value,
+    field_config:readFieldConfig(elements.transectFieldTemplate,elements.transectFieldConfigGroups)};
   try{
     if(transectDialogMode==='edit'){const r=await updateTransect(elements.transectId.value,data);if(!r)throw Error('样线不存在或已删除，无法修改。');}
     else await createTransect(data);
@@ -535,6 +549,19 @@ $('closeSessionDialog').addEventListener('click',closeSessionDialog);
 $('cancelSessionDialog').addEventListener('click',closeSessionDialog);
 elements.tasks.addEventListener('click', event => { const b=event.target.closest('button[data-task-action][data-id]'); if(b) handleTaskAction(b.dataset.taskAction,b.dataset.id); });
 elements.taskFieldTemplate.addEventListener('change',()=>renderFieldConfig(makeFieldConfig(elements.taskFieldTemplate.value)));
+elements.transectTask.addEventListener('change',()=>{
+  const task=transectDialogTasks.find(item=>item.task_id===elements.transectTask.value);
+  renderTransectFieldConfig(task?.field_config || makeFieldConfig('general'));
+});
+elements.transectFieldTemplate.addEventListener('change',()=>{
+  renderFieldConfig(makeFieldConfig(elements.transectFieldTemplate.value),elements.transectFieldConfigGroups);
+});
+elements.transectFieldConfigGroups.addEventListener('change',event=>{
+  const input=event.target.closest('input[data-field-group][data-field-prop="enabled"]');
+  if(!input)return;
+  const required=elements.transectFieldConfigGroups.querySelector(`input[data-field-group="${input.dataset.fieldGroup}"][data-field-key="${input.dataset.fieldKey}"][data-field-prop="required"]`);
+  if(required){required.disabled=!input.checked;if(!input.checked)required.checked=false;}
+});
 elements.taskFieldConfigGroups.addEventListener('change',event=>{
   const input=event.target.closest('input[data-field-group][data-field-prop="enabled"]');
   if(!input)return;
