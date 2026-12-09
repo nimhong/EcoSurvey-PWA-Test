@@ -389,9 +389,18 @@ function openSessionDialog(mode,session,transect){
   elements.sessionRecorder.value=session?.recorder||'';elements.sessionWeather.value=session?.weather||'';
   elements.sessionRemark.value=session?.remark||'';
   renderSessionFieldConfigSnapshot(session?.field_config_snapshot ?? transect?.field_config ?? null);
-  activeAnimalSession = session?.session_id || null;
+  // 新建场次尚无 session_id，必须清空上一次场次的动物记录，防止旧记录残留在新场次窗口。
+  activeAnimalSession = mode === 'create' ? null : (session?.session_id || null);
   activeAnimalConfig = session?.field_config_snapshot ?? transect?.field_config ?? null;
-  if (activeAnimalSession) loadSessionAnimalRecords(activeAnimalSession);
+  const addAnimalButton = elements.sessionAnimalRecords.parentElement.querySelector('[data-action="add-animal-record"]');
+  if (mode === 'create') {
+    elements.sessionAnimalRecords.innerHTML = emptyState('场次创建后，方可新增本场次的动物事件记录。');
+    if (addAnimalButton) addAnimalButton.hidden = true;
+  } else {
+    if (addAnimalButton) addAnimalButton.hidden = false;
+    if (activeAnimalSession) loadSessionAnimalRecords(activeAnimalSession);
+    else elements.sessionAnimalRecords.innerHTML = emptyState('本场次暂无动物事件记录。');
+  }
   const ro=mode==='view';elements.sessionDialogTitle.textContent=mode==='create'?'再次调查 · 新建场次':mode==='edit'?'编辑调查场次':`场次详情 · ${session?.session_number||''}`;
   elements.saveSession.hidden=ro;elements.saveSession.textContent=mode==='edit'?'保存修改':'创建场次';
   for(const el of elements.sessionForm.querySelectorAll('input,textarea'))el.disabled=ro;
