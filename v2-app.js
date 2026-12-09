@@ -333,23 +333,40 @@ async function saveTransect(event){
   finally{elements.saveTransect.disabled=false;}
 }
 function renderSessionFieldConfigSnapshot(config) {
-  if (!config) {
-    elements.sessionFieldConfigSnapshot.innerHTML = '<p class="field-config-empty">该场次没有保存字段配置快照。</p>';
+  const root = elements.sessionFieldConfigSnapshot;
+  if (!root) {
+    console.error('场次字段配置快照容器不存在：sessionFieldConfigSnapshot');
     return;
   }
+
+  if (!config || typeof config !== 'object') {
+    root.innerHTML = '<p class="field-config-empty">该场次没有保存字段配置快照。</p>';
+    return;
+  }
+
   const groups = [
     ['batch', '调查场次字段'],
     ['record', '动物事件字段']
   ];
-  elements.sessionFieldConfigSnapshot.innerHTML = groups.map(([group, title]) => {
-    const fields = FIELD_CATALOG[group]
-      .filter(field => config[group]?.[field.key]?.enabled)
-      .map(field => {
-        const setting = config[group][field.key];
-        return `<span class="session-field-chip">${escapeHtml(field.label)}${setting.required ? '<b>必填</b>' : ''}</span>`;
-      });
-    return `<section class="session-snapshot-group"><h4>${title}</h4><div class="session-snapshot-fields">${fields.length ? fields.join('') : '<span class="field-config-empty">未启用字段</span>'}</div></section>`;
-  }).join('');
+
+  try {
+    root.innerHTML = groups.map(([group, title]) => {
+      const groupConfig = config[group] && typeof config[group] === 'object'
+        ? config[group]
+        : {};
+      const fields = FIELD_CATALOG[group]
+        .filter(field => groupConfig[field.key]?.enabled === true)
+        .map(field => {
+          const setting = groupConfig[field.key];
+          return `<span class="session-field-chip">${escapeHtml(field.label)}${setting.required ? '<b>必填</b>' : ''}</span>`;
+        });
+
+      return `<section class="session-snapshot-group"><h4>${title}</h4><div class="session-snapshot-fields">${fields.length ? fields.join('') : '<span class="field-config-empty">未启用字段</span>'}</div></section>`;
+    }).join('');
+  } catch (error) {
+    console.error('场次字段配置快照渲染失败：', error, config);
+    root.innerHTML = '<p class="field-config-empty">字段配置读取异常，请刷新页面后重试。</p>';
+  }
 }
 function openSessionDialog(mode,session,transect){
   sessionDialogMode=mode;elements.sessionForm.reset();elements.sessionFormError.textContent='';
