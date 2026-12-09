@@ -45,7 +45,8 @@ const FIELD_CATALOG = Object.freeze({
     {key:'perpendicular_distance_m',label:'截距（m）',template:true},
     {key:'local_habitat',label:'局部生境',template:true},
     {key:'behavior_type',label:'行为类型',herpetology:true},
-    {key:'evidence_type',label:'证据类型'}
+    {key:'evidence_type',label:'证据类型'},
+    {key:'remark',label:'备注',template:true}
   ]
 });
 const FIELD_TEMPLATE_DEFAULTS = Object.freeze({
