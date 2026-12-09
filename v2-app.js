@@ -120,7 +120,7 @@ function openTaskDialog(mode, task, projects) {
   elements.taskStatus.value=task?.status || '未开始';
   elements.taskStartDate.value=task?.planned_start_date || ''; elements.taskEndDate.value=task?.planned_end_date || '';
   elements.taskObservers.value=(task?.default_observers || []).join('\n');
-  elements.taskIdentifiers.value=(task?.default_identifiers || []).join('\\n');
+  elements.taskIdentifiers.value=(task?.default_identifiers || []).join('\n');
   elements.taskRecorder.value=task?.default_recorder || ''; elements.taskRemark.value=task?.remark || '';
   const ro=mode==='view'; elements.taskDialogTitle.textContent=mode==='create'?'新建任务':mode==='edit'?'编辑任务':'任务详情';
   elements.saveTask.hidden=ro; elements.saveTask.textContent=mode==='edit'?'保存修改':'保存任务';
