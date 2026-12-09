@@ -150,6 +150,11 @@
       <label for="sessionRecorder">记录员</label><input id="sessionRecorder" type="text" maxlength="100">
       <label for="sessionWeather">天气</label><input id="sessionWeather" type="text" maxlength="100">
       <label for="sessionRemark">备注</label><textarea id="sessionRemark" rows="3" maxlength="2000"></textarea>
+      <fieldset class="field-config-panel session-snapshot-panel">
+        <legend>本场次字段配置快照</legend>
+        <p class="field-config-hint">此处显示本场次创建时保存的配置，不随样线后续调整而变化。</p>
+        <div id="sessionFieldConfigSnapshot"></div>
+      </fieldset>
       <p id="sessionFormError" class="form-error" role="alert"></p>
       <div class="dialog-actions"><button id="cancelSessionDialog" class="button button-secondary" type="button">取消</button><button id="saveSessionButton" class="button button-primary" type="submit">保存场次</button></div>
     </form>
