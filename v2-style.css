@@ -90,3 +90,15 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
 .transect-dialog,.session-dialog{max-height:90vh}
 .record-actions{max-width:100%}
 @media(max-width:620px){.record-card{flex-direction:column}.record-actions{width:100%;justify-content:flex-start}}
+
+.field-config-panel{border:1px solid #d7e2e4;border-radius:12px;padding:14px;margin:10px 0;min-width:0}
+.field-config-panel legend{padding:0 6px;font-weight:700;color:#29464b}
+.field-config-hint{font-size:12px;line-height:1.6;color:#718187;margin:8px 0 12px}
+.field-config-group{margin-top:14px}
+.field-config-group h4{font-size:13px;margin:0 0 7px;color:#35565b}
+.field-config-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 12px}
+.field-config-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 8px;background:#f7f9f9;border-radius:8px;font-size:13px}
+.field-config-enable,.field-config-required{display:flex;align-items:center;gap:6px;margin:0;font-weight:400}
+.field-config-required{white-space:nowrap;color:#63777b;font-size:12px}
+.field-config-row input{width:auto;min-height:0;margin:0;accent-color:#246c70}
+@media(max-width:620px){.field-config-list{grid-template-columns:1fr}}
