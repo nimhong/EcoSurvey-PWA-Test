@@ -99,6 +99,18 @@
       <label for="taskObservers">默认调查人员</label><textarea id="taskObservers" rows="2" placeholder="每行填写一人"></textarea>
       <label for="taskIdentifiers">默认物种鉴定人员</label><textarea id="taskIdentifiers" rows="2" placeholder="每行填写一人"></textarea>
       <label for="taskRecorder">默认记录员</label><input id="taskRecorder" type="text" maxlength="100">
+      
+      <fieldset class="field-config-panel">
+        <legend>调查字段配置</legend>
+        <label for="taskFieldTemplate">默认模板</label>
+        <select id="taskFieldTemplate">
+          <option value="general">通用</option>
+          <option value="herpetology">两爬</option>
+          <option value="blank">空白配置</option>
+        </select>
+        <p class="field-config-hint">模板可作为起点，下面可逐项调整。样线可继承后单独修改；已创建场次保留自己的字段配置快照。</p>
+        <div id="taskFieldConfigGroups"></div>
+      </fieldset>
       <label for="taskRemark">备注</label><textarea id="taskRemark" rows="3" maxlength="2000"></textarea>
       <p id="taskFormError" class="form-error" role="alert"></p>
       <div class="dialog-actions"><button id="cancelTaskDialog" class="button button-secondary" type="button">取消</button><button id="saveTaskButton" class="button button-primary" type="submit">保存任务</button></div>
