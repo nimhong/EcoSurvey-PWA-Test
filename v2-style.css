@@ -104,3 +104,11 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
 @media(max-width:620px){.field-config-list{grid-template-columns:1fr}}
 
 .transect-dialog .field-config-panel{margin-top:12px}
+
+.session-snapshot-panel{background:#fbfdfd}
+.session-snapshot-group{margin-top:10px}
+.session-snapshot-group h4{margin:0 0 7px;color:#35565b;font-size:13px}
+.session-snapshot-fields{display:flex;flex-wrap:wrap;gap:6px}
+.session-field-chip{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid #dce8e8;border-radius:7px;background:#fff;color:#426168;font-size:12px}
+.session-field-chip b{font-size:10px;font-weight:600;color:#9a6a32}
+.field-config-empty{color:#87969a;font-size:12px}
