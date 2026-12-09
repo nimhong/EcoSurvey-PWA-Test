@@ -226,7 +226,7 @@ async function handleTransectAction(action,id) {
       return;
     }
     if(action==='delete'){
-      if(!window.confirm(`确定删除样线“${transect.transect_code}”吗？\\n\\n该操作会级联软删除其下属调查场次、动物记录和草稿。`))return;
+      if(!window.confirm(`确定删除样线“${transect.transect_code}”吗？\n\n该操作会级联软删除其下属调查场次、动物记录和草稿。`))return;
       await softDeleteTransect(id); await loadDashboard('样线及其下属数据已软删除。');
     }
   } catch(error){console.error('样线操作失败：',error);setStatus(`样线操作失败：${error?.message || '未知错误'}`,true);}
@@ -247,8 +247,8 @@ function openSessionDialog(mode,session,transect){
   sessionDialogMode=mode;elements.sessionForm.reset();elements.sessionFormError.textContent='';
   elements.sessionId.value=session?.session_id||'';elements.sessionTransectId.value=transect.transect_record_id;
   elements.sessionDate.value=session?.survey_date||getBeijingDate();
-  elements.sessionObservers.value=(session?.observers||[]).join('\\n');
-  elements.sessionIdentifiers.value=(session?.identifiers||[]).join('\\n');
+  elements.sessionObservers.value=(session?.observers||[]).join('\n');
+  elements.sessionIdentifiers.value=(session?.identifiers||[]).join('\n');
   elements.sessionRecorder.value=session?.recorder||'';elements.sessionWeather.value=session?.weather||'';
   elements.sessionRemark.value=session?.remark||'';
   const ro=mode==='view';elements.sessionDialogTitle.textContent=mode==='create'?'再次调查 · 新建场次':mode==='edit'?'编辑调查场次':`场次详情 · ${session?.session_number||''}`;
