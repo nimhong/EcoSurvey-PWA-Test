@@ -734,7 +734,8 @@ elements.sessions.addEventListener('click',event=>{const b=event.target.closest(
 elements.transectForm.addEventListener('submit',saveTransect);
 elements.sessionForm.addEventListener('submit',saveSession);
 elements.animalForm.addEventListener('submit',saveAnimal);
-elements.sessionAnimalRecords.addEventListener('click',event=>{
+// 新增按钮位于记录列表容器的同级标题区，因此事件委托绑定到整个场次动物记录面板。
+elements.sessionAnimalRecords.parentElement.addEventListener('click',event=>{
   const add=event.target.closest('[data-action="add-animal-record"]');
   if(add){openAnimalDialog('create');return;}
   const button=event.target.closest('button[data-animal-action][data-id]');
