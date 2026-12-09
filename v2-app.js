@@ -109,6 +109,7 @@ const elements = {
   sessionRecorder: $('sessionRecorder'), sessionWeather: $('sessionWeather'),
   sessionRemark: $('sessionRemark'), sessionFormError: $('sessionFormError'),
   saveSession: $('saveSessionButton'),
+  sessionFieldConfigSnapshot: $('sessionFieldConfigSnapshot'),
   taskDialog: $('taskDialog'), taskForm: $('taskForm'), taskDialogTitle: $('taskDialogTitle'),
   taskId: $('taskId'), taskName: $('taskName'), taskProject: $('taskProject'),
   taskStatus: $('taskStatus'), taskStartDate: $('taskStartDate'), taskEndDate: $('taskEndDate'),
@@ -331,6 +332,25 @@ async function saveTransect(event){
   }catch(error){elements.transectFormError.textContent=error?.message||'保存失败，请检查输入。';}
   finally{elements.saveTransect.disabled=false;}
 }
+function renderSessionFieldConfigSnapshot(config) {
+  if (!config) {
+    elements.sessionFieldConfigSnapshot.innerHTML = '<p class="field-config-empty">该场次没有保存字段配置快照。</p>';
+    return;
+  }
+  const groups = [
+    ['batch', '调查场次字段'],
+    ['record', '动物事件字段']
+  ];
+  elements.sessionFieldConfigSnapshot.innerHTML = groups.map(([group, title]) => {
+    const fields = FIELD_CATALOG[group]
+      .filter(field => config[group]?.[field.key]?.enabled)
+      .map(field => {
+        const setting = config[group][field.key];
+        return `<span class="session-field-chip">${escapeHtml(field.label)}${setting.required ? '<b>必填</b>' : ''}</span>`;
+      });
+    return `<section class="session-snapshot-group"><h4>${title}</h4><div class="session-snapshot-fields">${fields.length ? fields.join('') : '<span class="field-config-empty">未启用字段</span>'}</div></section>`;
+  }).join('');
+}
 function openSessionDialog(mode,session,transect){
   sessionDialogMode=mode;elements.sessionForm.reset();elements.sessionFormError.textContent='';
   elements.sessionId.value=session?.session_id||'';elements.sessionTransectId.value=transect.transect_record_id;
@@ -339,6 +359,7 @@ function openSessionDialog(mode,session,transect){
   elements.sessionIdentifiers.value=(session?.identifiers||[]).join('\n');
   elements.sessionRecorder.value=session?.recorder||'';elements.sessionWeather.value=session?.weather||'';
   elements.sessionRemark.value=session?.remark||'';
+  renderSessionFieldConfigSnapshot(session?.field_config_snapshot ?? transect?.field_config ?? null);
   const ro=mode==='view';elements.sessionDialogTitle.textContent=mode==='create'?'再次调查 · 新建场次':mode==='edit'?'编辑调查场次':`场次详情 · ${session?.session_number||''}`;
   elements.saveSession.hidden=ro;elements.saveSession.textContent=mode==='edit'?'保存修改':'创建场次';
   for(const el of elements.sessionForm.querySelectorAll('input,textarea'))el.disabled=ro;
