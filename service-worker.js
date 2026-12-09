@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v6-project-ui';
+const CACHE_NAME = 'ecosurvey-pwa-v7-network-first-shell';
 const APP_SHELL = [
   './',
   './index.html',
@@ -21,6 +21,10 @@ const APP_SHELL = [
   './icons/icon-512.png'
 ];
 
+const APP_SHELL_PATHS = new Set(
+  APP_SHELL.map(path => new URL(path, self.registration.scope).pathname)
+);
+
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(CACHE_NAME)
@@ -41,29 +45,36 @@ self.addEventListener('activate', event => {
 });
 
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
+  const request = event.request;
+  if (request.method !== 'GET') return;
 
-  event.respondWith(
-    caches.match(event.request).then(cached => {
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  const isAppShellAsset = APP_SHELL_PATHS.has(url.pathname);
+  if (!isAppShellAsset) return;
+
+  // Online: prefer the current server file and refresh the cache.
+  // Offline: fall back to the last successfully cached response.
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(request);
+      if (response && response.ok) {
+        const cache = await caches.open(CACHE_NAME);
+        await cache.put(request, response.clone());
+      }
+      return response;
+    } catch (error) {
+      const cached = await caches.match(request);
       if (cached) return cached;
 
-      return fetch(event.request).then(response => {
-        if (response && response.ok &&
-            new URL(event.request.url).origin === self.location.origin) {
-          const copy = response.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
-        }
-        return response;
-      }).catch(() => {
-        if (event.request.mode === 'navigate') {
-          const url = new URL(event.request.url);
-          if (url.pathname.endsWith('/v2.html')) {
-            return caches.match('./v2.html');
-          }
-          return caches.match('./index.html');
-        }
-        return Response.error();
-      });
-    })
-  );
+      if (request.mode === 'navigate') {
+        const fallbackPath = url.pathname.endsWith('/v2.html')
+          ? './v2.html'
+          : './index.html';
+        return (await caches.match(fallbackPath)) || Response.error();
+      }
+      return Response.error();
+    }
+  })());
 });
