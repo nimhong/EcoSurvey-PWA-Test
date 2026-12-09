@@ -177,6 +177,111 @@ async function saveTask(event){
   finally{elements.saveTask.disabled=false;}
 }
 
+
+function fillTransectTasks(tasks, selected='') {
+  elements.transectTask.innerHTML = '<option value="">独立样线</option>' + tasks.map(t => `<option value="${escapeHtml(t.task_id)}">${escapeHtml(t.task_name)}</option>`).join('');
+  elements.transectTask.value = selected || '';
+}
+function openTransectDialog(mode, transect=null, tasks=[]) {
+  transectDialogMode=mode; elements.transectForm.reset(); elements.transectFormError.textContent='';
+  elements.transectId.value=transect?.transect_record_id || '';
+  elements.transectCode.value=transect?.transect_code || '';
+  elements.transectName.value=transect?.transect_name || '';
+  elements.transectRemark.value=transect?.remark || '';
+  fillTransectTasks(tasks, transect?.task_id || '');
+  const ro=mode==='view';
+  elements.transectDialogTitle.textContent=mode==='create'?'新建样线':mode==='edit'?'编辑样线':'样线详情';
+  elements.saveTransect.hidden=ro; elements.saveTransect.textContent=mode==='edit'?'保存修改':'保存样线';
+  for(const el of elements.transectForm.querySelectorAll('input:not([type="hidden"]),textarea,select')) el.disabled=ro;
+  elements.transectDialog.showModal(); if(!ro) elements.transectCode.focus();
+}
+function closeTransectDialog(){if(elements.transectDialog.open)elements.transectDialog.close();}
+async function handleTransectAction(action,id) {
+  try {
+    const transect=await getTransect(id);
+    if(!transect || transect.deleted_at){await loadDashboard('样线已不存在，列表已刷新。');return;}
+    if(action==='view'||action==='edit'){openTransectDialog(action,transect,await listTasks());return;}
+    if(action==='enter'){
+      const sessions=await listSessions({transect_record_id:id});
+      if(sessions.length){
+        const latest=[...sessions].sort((a,b)=>String(b.survey_date||'').localeCompare(String(a.survey_date||''))||String(b.updated_at||'').localeCompare(String(a.updated_at||'')))[0];
+        openSessionDialog('view',latest,transect);
+      } else {
+        const created=await createSession({transect_record_id:id});
+        await loadDashboard('已为该样线创建默认调查场次。');
+        openSessionDialog('edit',created,transect);
+      }
+      return;
+    }
+    if(action==='again'){
+      const suggested=await getSuggestedSessionData({source_transect_id:id}) || {};
+      openSessionDialog('create',{...suggested,transect_record_id:id,survey_date:getBeijingDate()},transect);
+      return;
+    }
+    if(action==='copy'){
+      const code=window.prompt('请输入复制后样线的新编号：');
+      if(code===null)return;
+      await copyTransect(id,{transect_code:code});
+      await loadDashboard('样线复制成功。');
+      return;
+    }
+    if(action==='delete'){
+      if(!window.confirm(`确定删除样线“${transect.transect_code}”吗？\\n\\n该操作会级联软删除其下属调查场次、动物记录和草稿。`))return;
+      await softDeleteTransect(id); await loadDashboard('样线及其下属数据已软删除。');
+    }
+  } catch(error){console.error('样线操作失败：',error);setStatus(`样线操作失败：${error?.message || '未知错误'}`,true);}
+}
+async function saveTransect(event){
+  event.preventDefault(); if(transectDialogMode==='view')return;
+  elements.saveTransect.disabled=true;elements.transectFormError.textContent='';
+  const data={transect_code:elements.transectCode.value,transect_name:elements.transectName.value,
+    task_id:elements.transectTask.value||null,remark:elements.transectRemark.value};
+  try{
+    if(transectDialogMode==='edit'){const r=await updateTransect(elements.transectId.value,data);if(!r)throw Error('样线不存在或已删除，无法修改。');}
+    else await createTransect(data);
+    closeTransectDialog();await loadDashboard(transectDialogMode==='edit'?'样线修改已保存。':'样线创建成功。');
+  }catch(error){elements.transectFormError.textContent=error?.message||'保存失败，请检查输入。';}
+  finally{elements.saveTransect.disabled=false;}
+}
+function openSessionDialog(mode,session,transect){
+  sessionDialogMode=mode;elements.sessionForm.reset();elements.sessionFormError.textContent='';
+  elements.sessionId.value=session?.session_id||'';elements.sessionTransectId.value=transect.transect_record_id;
+  elements.sessionDate.value=session?.survey_date||getBeijingDate();
+  elements.sessionObservers.value=(session?.observers||[]).join('\\n');
+  elements.sessionIdentifiers.value=(session?.identifiers||[]).join('\\n');
+  elements.sessionRecorder.value=session?.recorder||'';elements.sessionWeather.value=session?.weather||'';
+  elements.sessionRemark.value=session?.remark||'';
+  const ro=mode==='view';elements.sessionDialogTitle.textContent=mode==='create'?'再次调查 · 新建场次':mode==='edit'?'编辑调查场次':`场次详情 · ${session?.session_number||''}`;
+  elements.saveSession.hidden=ro;elements.saveSession.textContent=mode==='edit'?'保存修改':'创建场次';
+  for(const el of elements.sessionForm.querySelectorAll('input,textarea'))el.disabled=ro;
+  elements.sessionDialog.showModal();
+}
+function closeSessionDialog(){if(elements.sessionDialog.open)elements.sessionDialog.close();}
+async function saveSession(event){
+  event.preventDefault();if(sessionDialogMode==='view')return;
+  elements.saveSession.disabled=true;elements.sessionFormError.textContent='';
+  const data={transect_record_id:elements.sessionTransectId.value,survey_date:elements.sessionDate.value,
+    observers:splitPeople(elements.sessionObservers.value),identifiers:splitPeople(elements.sessionIdentifiers.value),
+    recorder:elements.sessionRecorder.value,weather:elements.sessionWeather.value,remark:elements.sessionRemark.value};
+  try{
+    if(sessionDialogMode==='edit'){const r=await updateSession(elements.sessionId.value,data);if(!r)throw Error('场次不存在或已删除，无法修改。');}
+    else await createSession(data);
+    closeSessionDialog();await loadDashboard(sessionDialogMode==='edit'?'场次修改已保存。':'调查场次创建成功。');
+  }catch(error){elements.sessionFormError.textContent=error?.message||'保存失败，请检查输入。';}
+  finally{elements.saveSession.disabled=false;}
+}
+async function handleSessionAction(action,id){
+  try{
+    const session=await getSession(id);if(!session||session.deleted_at){await loadDashboard('场次已不存在，列表已刷新。');return;}
+    const transect=await getTransect(session.transect_record_id);
+    if(action==='view'||action==='edit'){openSessionDialog(action,session,transect);return;}
+    if(action==='delete'){
+      if(!window.confirm(`确定删除场次“${session.session_number}”（${session.survey_date}）吗？该场次下的动物记录和草稿也会被软删除。`))return;
+      await softDeleteSession(id);await loadDashboard('调查场次及其下属数据已软删除。');
+    }
+  }catch(error){console.error('场次操作失败：',error);setStatus(`场次操作失败：${error?.message||'未知错误'}`,true);}
+}
+
 function renderTransects(transects,taskById){
   if(!transects.length){elements.transects.innerHTML=emptyState('暂无样线。点击“新建样线”建立调查样线。');return;}
   elements.transects.innerHTML=transects.map(t=>{
