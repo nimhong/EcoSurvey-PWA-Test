@@ -45,7 +45,7 @@
     </section>
 
     <section class="data-section">
-      <div class="section-heading"><div><p class="eyebrow">02 · TASKS</p><h2>任务</h2></div><span id="taskMeta" class="section-meta"></span></div>
+      <div class="section-heading"><div><p class="eyebrow">02 · TASKS</p><h2>任务</h2></div><div class="section-actions"><span id="taskMeta" class="section-meta"></span><button id="addTaskButton" class="button button-primary" type="button">新建任务</button></div></div>
       <div id="tasksList" class="record-list"></div>
     </section>
 
@@ -88,6 +88,22 @@
     </form>
   </dialog>
 
+  <dialog id="taskDialog" class="project-dialog">
+    <form id="taskForm" method="dialog">
+      <div class="dialog-heading"><div><p class="eyebrow">TASK MANAGEMENT</p><h2 id="taskDialogTitle">新建任务</h2></div><button id="closeTaskDialog" class="icon-button" type="button" aria-label="关闭">×</button></div>
+      <input id="taskId" type="hidden">
+      <label for="taskName">任务名称 <span>*</span></label><input id="taskName" name="task_name" type="text" maxlength="200" required autocomplete="off">
+      <label for="taskProject">所属项目</label><select id="taskProject" name="project_id"><option value="">独立任务（不关联项目）</option></select>
+      <label for="taskStatus">任务状态</label><select id="taskStatus" name="status"><option value="未开始">未开始</option><option value="进行中">进行中</option><option value="已完成">已完成</option></select>
+      <div class="task-date-grid"><div><label for="taskStartDate">计划开始日期</label><input id="taskStartDate" type="date"></div><div><label for="taskEndDate">计划结束日期</label><input id="taskEndDate" type="date"></div></div>
+      <label for="taskObservers">默认调查人员</label><textarea id="taskObservers" rows="2" placeholder="每行填写一人"></textarea>
+      <label for="taskIdentifiers">默认物种鉴定人员</label><textarea id="taskIdentifiers" rows="2" placeholder="每行填写一人"></textarea>
+      <label for="taskRecorder">默认记录员</label><input id="taskRecorder" type="text" maxlength="100">
+      <label for="taskRemark">备注</label><textarea id="taskRemark" rows="3" maxlength="2000"></textarea>
+      <p id="taskFormError" class="form-error" role="alert"></p>
+      <div class="dialog-actions"><button id="cancelTaskDialog" class="button button-secondary" type="button">取消</button><button id="saveTaskButton" class="button button-primary" type="submit">保存任务</button></div>
+    </form>
+  </dialog>
   <script type="module" src="./v2-app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
