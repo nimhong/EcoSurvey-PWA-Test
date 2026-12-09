@@ -16,12 +16,12 @@
         <h1>EcoSurvey <span>V2</span></h1>
         <p class="subtitle">野外调查记录器</p>
       </div>
-      <button id="refreshButton" class="button button-primary" type="button">刷新数据</button>
+      <button id="refreshButton" class="button button-secondary" type="button">刷新数据</button>
     </header>
 
     <section class="notice" aria-label="版本说明">
       <strong>V2 独立工作区</strong>
-      <span>本页面只读取 EcoSurveyV2 数据库，不读取或迁移旧版数据。当前为只读接入阶段。</span>
+      <span>本页面只使用 EcoSurveyV2 数据库，不读取或迁移旧版数据。项目管理功能已开放。</span>
     </section>
 
     <section class="summary-grid" aria-label="数据概览">
@@ -34,7 +34,13 @@
     <div id="statusMessage" class="status-message" role="status" aria-live="polite">正在读取 V2 数据库…</div>
 
     <section class="data-section">
-      <div class="section-heading"><div><p class="eyebrow">01 · PROJECTS</p><h2>项目</h2></div><span id="projectMeta" class="section-meta"></span></div>
+      <div class="section-heading">
+        <div><p class="eyebrow">01 · PROJECTS</p><h2>项目</h2></div>
+        <div class="section-actions">
+          <span id="projectMeta" class="section-meta"></span>
+          <button id="addProjectButton" class="button button-primary" type="button">新建项目</button>
+        </div>
+      </div>
       <div id="projectsList" class="record-list"></div>
     </section>
 
@@ -58,6 +64,30 @@
       <span id="lastUpdated">尚未读取</span>
     </footer>
   </main>
+
+  <dialog id="projectDialog" class="project-dialog">
+    <form id="projectForm" method="dialog">
+      <div class="dialog-heading">
+        <div><p class="eyebrow">PROJECT MANAGEMENT</p><h2 id="projectDialogTitle">新建项目</h2></div>
+        <button id="closeProjectDialog" class="icon-button" type="button" aria-label="关闭">×</button>
+      </div>
+      <input id="projectId" type="hidden">
+      <label for="projectCode">项目代码 <span>*</span></label>
+      <input id="projectCode" name="project_code" type="text" maxlength="100" required autocomplete="off">
+      <label for="projectName">项目名称 <span>*</span></label>
+      <input id="projectName" name="project_name" type="text" maxlength="200" required autocomplete="off">
+      <label for="projectLeader">项目负责人</label>
+      <input id="projectLeader" name="project_leader" type="text" maxlength="100" autocomplete="off">
+      <label for="projectRemark">备注</label>
+      <textarea id="projectRemark" name="remark" rows="3" maxlength="2000"></textarea>
+      <p id="projectFormError" class="form-error" role="alert"></p>
+      <div class="dialog-actions">
+        <button id="cancelProjectDialog" class="button button-secondary" type="button">取消</button>
+        <button id="saveProjectButton" class="button button-primary" type="submit">保存项目</button>
+      </div>
+    </form>
+  </dialog>
+
   <script type="module" src="./v2-app.js"></script>
   <script>
     if ('serviceWorker' in navigator) {
