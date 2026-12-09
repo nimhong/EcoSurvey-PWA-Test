@@ -155,7 +155,7 @@ async function handleTaskAction(action,id){
     if(!task || task.deleted_at){await loadDashboard('任务已不存在，列表已刷新。');return;}
     if(action==='view'||action==='edit'){openTaskDialog(action,task,await listProjects());return;}
     if(action==='delete'){
-      if(!window.confirm(`确定删除任务“${task.task_name}”吗？\\n\\n任务删除会级联软删除其下属样线、调查场次、动物记录和草稿。`))return;
+      if(!window.confirm(`确定删除任务“${task.task_name}”吗？\n\n任务删除会级联软删除其下属样线、调查场次、动物记录和草稿。`))return;
       const result=await softDeleteTask(id);
       if(!result){await loadDashboard('任务状态已变化，列表已刷新。');return;}
       await loadDashboard('任务已删除；其下属数据按级联规则软删除。');
