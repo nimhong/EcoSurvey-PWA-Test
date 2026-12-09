@@ -8,11 +8,11 @@ import {
 import { createTask, getTask, listTasks, updateTask, softDeleteTask } from './task-service.js';
 import {
   createTransect, getTransect, listTransects, updateTransect,
-  copyTransect, softDeleteTransect
+  copyTransect, getSuggestedSessionData, softDeleteTransect
 } from './transect-service.js';
 import {
   createSession, getSession, listSessions, updateSession,
-  getSuggestedSessionData, softDeleteSession, getBeijingDate
+  softDeleteSession, getBeijingDate
 } from './session-service.js';
 
 const $ = id => document.getElementById(id);
