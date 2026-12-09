@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v7-network-first-shell';
+const CACHE_NAME = 'ecosurvey-pwa-v8-session-snapshot-fix';
 const APP_SHELL = [
   './',
   './index.html',
