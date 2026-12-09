@@ -5,7 +5,7 @@ import {
   updateProject,
   softDeleteProject
 } from './project-service.js';
-import { listTasks } from './task-service.js';
+import { createTask, getTask, listTasks, updateTask, softDeleteTask } from './task-service.js';
 import { listTransects } from './transect-service.js';
 import { listSessions } from './session-service.js';
 
@@ -20,6 +20,13 @@ const elements = {
   transects: $('transectsList'),
   sessions: $('sessionsList'),
   addProject: $('addProjectButton'),
+  addTask: $('addTaskButton'),
+  taskDialog: $('taskDialog'), taskForm: $('taskForm'), taskDialogTitle: $('taskDialogTitle'),
+  taskId: $('taskId'), taskName: $('taskName'), taskProject: $('taskProject'),
+  taskStatus: $('taskStatus'), taskStartDate: $('taskStartDate'), taskEndDate: $('taskEndDate'),
+  taskObservers: $('taskObservers'), taskIdentifiers: $('taskIdentifiers'),
+  taskRecorder: $('taskRecorder'), taskRemark: $('taskRemark'),
+  taskFormError: $('taskFormError'), saveTask: $('saveTaskButton'),
   dialog: $('projectDialog'),
   form: $('projectForm'),
   dialogTitle: $('projectDialogTitle'),
@@ -33,6 +40,7 @@ const elements = {
 };
 
 let projectDialogMode = 'create';
+let taskDialogMode = 'create';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -90,6 +98,64 @@ function renderProjects(projects) {
   `).join('');
 }
 
+
+function renderTasks(tasks, projects) {
+  if (!tasks.length) { elements.tasks.innerHTML = emptyState('暂无任务。点击“新建任务”建立调查任务。'); return; }
+  const byId = new Map(projects.map(p => [p.project_id, p]));
+  elements.tasks.innerHTML = tasks.map(task => {
+    const project = task.project_id ? byId.get(task.project_id) : null;
+    const subtitle = [project ? `项目：${project.project_name}` : '独立任务', task.planned_start_date ? `开始：${task.planned_start_date}` : '', task.planned_end_date ? `结束：${task.planned_end_date}` : ''].filter(Boolean).join(' · ');
+    return `<article class="record-card task-card"><div class="record-main"><div class="record-title">${escapeHtml(task.task_name)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div>${task.remark ? `<div class="record-remark">${escapeHtml(task.remark)}</div>` : ''}</div><div class="record-actions"><span class="record-tag">${escapeHtml(task.status || '未开始')}</span><button class="button button-small button-secondary" data-task-action="view" data-id="${escapeHtml(task.task_id)}" type="button">查看</button><button class="button button-small button-secondary" data-task-action="edit" data-id="${escapeHtml(task.task_id)}" type="button">编辑</button><button class="button button-small button-danger" data-task-action="delete" data-id="${escapeHtml(task.task_id)}" type="button">删除</button></div></article>`;
+  }).join('');
+}
+function splitPeople(value) { return String(value || '').split(/\\r?\\n/).map(v => v.trim()).filter(Boolean); }
+function fillTaskProjects(projects, selected='') {
+  elements.taskProject.innerHTML = '<option value="">独立任务（不关联项目）</option>' + projects.map(p => `<option value="${escapeHtml(p.project_id)}">${escapeHtml(p.project_name)}（${escapeHtml(p.project_code)}）</option>`).join('');
+  elements.taskProject.value = selected || '';
+}
+function openTaskDialog(mode, task, projects) {
+  taskDialogMode=mode; elements.taskForm.reset(); elements.taskFormError.textContent='';
+  elements.taskId.value=task?.task_id || ''; elements.taskName.value=task?.task_name || '';
+  fillTaskProjects(projects, task?.project_id || '');
+  elements.taskStatus.value=task?.status || '未开始';
+  elements.taskStartDate.value=task?.planned_start_date || ''; elements.taskEndDate.value=task?.planned_end_date || '';
+  elements.taskObservers.value=(task?.default_observers || []).join('\\n');
+  elements.taskIdentifiers.value=(task?.default_identifiers || []).join('\\n');
+  elements.taskRecorder.value=task?.default_recorder || ''; elements.taskRemark.value=task?.remark || '';
+  const ro=mode==='view'; elements.taskDialogTitle.textContent=mode==='create'?'新建任务':mode==='edit'?'编辑任务':'任务详情';
+  elements.saveTask.hidden=ro; elements.saveTask.textContent=mode==='edit'?'保存修改':'保存任务';
+  for(const el of elements.taskForm.querySelectorAll('input:not([type="hidden"]),textarea,select')) el.disabled=ro;
+  elements.taskDialog.showModal(); if(!ro) elements.taskName.focus();
+}
+function closeTaskDialog(){ if(elements.taskDialog.open) elements.taskDialog.close(); }
+async function handleTaskAction(action,id){
+  try {
+    const task=await getTask(id);
+    if(!task || task.deleted_at){await loadDashboard('任务已不存在，列表已刷新。');return;}
+    if(action==='view'||action==='edit'){openTaskDialog(action,task,await listProjects());return;}
+    if(action==='delete'){
+      if(!window.confirm(`确定删除任务“${task.task_name}”吗？\\n\\n任务删除会级联软删除其下属样线、调查场次、动物记录和草稿。`))return;
+      const result=await softDeleteTask(id);
+      if(!result){await loadDashboard('任务状态已变化，列表已刷新。');return;}
+      await loadDashboard('任务已删除；其下属数据按级联规则软删除。');
+    }
+  } catch(error){console.error('任务操作失败：',error);setStatus(`任务操作失败：${error?.message || '未知错误'}`,true);}
+}
+async function saveTask(event){
+  event.preventDefault(); if(taskDialogMode==='view')return;
+  elements.saveTask.disabled=true; elements.taskFormError.textContent='';
+  const data={task_name:elements.taskName.value,project_id:elements.taskProject.value || null,status:elements.taskStatus.value,
+    planned_start_date:elements.taskStartDate.value || null,planned_end_date:elements.taskEndDate.value || null,
+    default_observers:splitPeople(elements.taskObservers.value),default_identifiers:splitPeople(elements.taskIdentifiers.value),
+    default_recorder:elements.taskRecorder.value,remark:elements.taskRemark.value};
+  try{
+    if(taskDialogMode==='edit'){const r=await updateTask(elements.taskId.value,data);if(!r)throw Error('任务不存在或已删除，无法修改。');}
+    else await createTask(data);
+    closeTaskDialog();await loadDashboard(taskDialogMode==='edit'?'任务修改已保存。':'任务创建成功。');
+  }catch(error){console.error('任务保存失败：',error);elements.taskFormError.textContent=error?.message || '保存失败，请检查输入后重试。';}
+  finally{elements.saveTask.disabled=false;}
+}
+
 function setStatus(message, isError = false) {
   elements.status.textContent = message;
   elements.status.classList.toggle('error', isError);
@@ -98,6 +164,7 @@ function setStatus(message, isError = false) {
 async function loadDashboard(successMessage = '数据读取成功。') {
   elements.refresh.disabled = true;
   elements.addProject.disabled = true;
+  elements.addTask.disabled = true;
   setStatus('正在读取 V2 数据库…');
 
   try {
@@ -123,17 +190,9 @@ async function loadDashboard(successMessage = '数据读取成功。') {
     $('sessionMeta').textContent = `${sessions.length} 个有效场次`;
 
     renderProjects(projects);
+    fillTaskProjects(projects, elements.taskProject.value);
 
-    renderRecords(
-      elements.tasks, tasks,
-      item => item.task_name,
-      item => {
-        const project = item.project_id ? projectById.get(item.project_id) : null;
-        return [project ? `项目：${project.project_name}` : '独立任务', item.planned_start_date, item.planned_end_date].filter(Boolean).join(' · ');
-      },
-      item => item.status || '未设置状态',
-      '暂无任务。'
-    );
+    renderTasks(tasks, projects);
 
     renderRecords(
       elements.transects, transects,
@@ -168,6 +227,7 @@ async function loadDashboard(successMessage = '数据读取成功。') {
   } finally {
     elements.refresh.disabled = false;
     elements.addProject.disabled = false;
+    elements.addTask.disabled = false;
   }
 }
 
@@ -269,6 +329,11 @@ async function saveProject(event) {
 
 elements.refresh.addEventListener('click', () => loadDashboard());
 elements.addProject.addEventListener('click', () => openProjectDialog('create'));
+elements.addTask.addEventListener('click', async () => openTaskDialog('create', null, await listProjects()));
+elements.tasks.addEventListener('click', event => { const b=event.target.closest('button[data-task-action][data-id]'); if(b) handleTaskAction(b.dataset.taskAction,b.dataset.id); });
+elements.taskForm.addEventListener('submit', saveTask);
+$('closeTaskDialog').addEventListener('click', closeTaskDialog);
+$('cancelTaskDialog').addEventListener('click', closeTaskDialog);
 elements.projects.addEventListener('click', event => {
   const button = event.target.closest('button[data-action][data-id]');
   if (!button) return;
