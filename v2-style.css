@@ -112,3 +112,21 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
 .session-field-chip{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid #dce8e8;border-radius:7px;background:#fff;color:#426168;font-size:12px}
 .session-field-chip b{font-size:10px;font-weight:600;color:#9a6a32}
 .field-config-empty{color:#87969a;font-size:12px}
+
+.session-animal-panel{margin-top:16px;padding-top:14px;border-top:1px solid #e5eded}
+.session-animal-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.session-animal-heading h3{margin:0;color:#29464b;font-size:15px}
+.animal-record-card{align-items:center}
+.animal-dialog{width:min(560px,calc(100% - 24px))}
+.animal-form-fields{display:grid;gap:8px}
+.animal-form-fields>label,.animal-choice-group legend{margin-top:5px;color:#486169;font-size:13px;font-weight:700}
+.animal-form-fields label span{color:#b34b3d}
+.animal-form-fields input:not([type="checkbox"]),.animal-form-fields select,.animal-form-fields textarea{width:100%;min-height:40px;padding:9px 11px;border:1px solid #d7e2e4;border-radius:9px;background:#fff;color:#233746;font:inherit;font-size:14px}
+.animal-form-fields textarea{min-height:78px;resize:vertical}
+.animal-choice-group{margin:5px 0 0;padding:10px;border:1px solid #d7e2e4;border-radius:10px}
+.animal-choice-group legend{padding:0 5px}
+.animal-choice-list{display:flex;flex-wrap:wrap;gap:9px 15px}
+.animal-choice-list label{display:flex;align-items:center;gap:5px;font-size:13px;font-weight:400}
+.animal-choice-list input{accent-color:#246c70}
+.animal-readonly-value{padding:9px 11px;border-radius:8px;background:#f2f5f5;color:#718187;font-size:13px;white-space:pre-wrap}
+@media(max-width:620px){.animal-record-card{align-items:flex-start}}
