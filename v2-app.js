@@ -14,6 +14,10 @@ import {
   createSession, getSession, listSessions, updateSession,
   softDeleteSession, getBeijingDate
 } from './session-service.js';
+import {
+  ANIMAL_GROUPS, createAnimalRecord, getAnimalRecord,
+  listAnimalRecords, updateAnimalRecord, softDeleteAnimalRecord
+} from './animal-service.js';
 
 
 const FIELD_CATALOG = Object.freeze({
@@ -110,6 +114,11 @@ const elements = {
   sessionRemark: $('sessionRemark'), sessionFormError: $('sessionFormError'),
   saveSession: $('saveSessionButton'),
   sessionFieldConfigSnapshot: $('sessionFieldConfigSnapshot'),
+  sessionAnimalRecords: $('sessionAnimalRecords'),
+  animalDialog: $('animalDialog'), animalForm: $('animalForm'),
+  animalDialogTitle: $('animalDialogTitle'), animalFormFields: $('animalFormFields'),
+  animalFormError: $('animalFormError'), saveAnimal: $('saveAnimalButton'),
+  animalRecordId: $('animalRecordId'),
   taskDialog: $('taskDialog'), taskForm: $('taskForm'), taskDialogTitle: $('taskDialogTitle'),
   taskId: $('taskId'), taskName: $('taskName'), taskProject: $('taskProject'),
   taskStatus: $('taskStatus'), taskStartDate: $('taskStartDate'), taskEndDate: $('taskEndDate'),
@@ -134,6 +143,9 @@ let taskDialogMode = 'create';
 let transectDialogMode = 'create';
 let transectDialogTasks = [];
 let sessionDialogMode = 'create';
+let animalDialogMode = 'create';
+let activeAnimalSession = null;
+let activeAnimalConfig = null;
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -377,6 +389,9 @@ function openSessionDialog(mode,session,transect){
   elements.sessionRecorder.value=session?.recorder||'';elements.sessionWeather.value=session?.weather||'';
   elements.sessionRemark.value=session?.remark||'';
   renderSessionFieldConfigSnapshot(session?.field_config_snapshot ?? transect?.field_config ?? null);
+  activeAnimalSession = session?.session_id || null;
+  activeAnimalConfig = session?.field_config_snapshot ?? transect?.field_config ?? null;
+  if (activeAnimalSession) loadSessionAnimalRecords(activeAnimalSession);
   const ro=mode==='view';elements.sessionDialogTitle.textContent=mode==='create'?'再次调查 · 新建场次':mode==='edit'?'编辑调查场次':`场次详情 · ${session?.session_number||''}`;
   elements.saveSession.hidden=ro;elements.saveSession.textContent=mode==='edit'?'保存修改':'创建场次';
   for(const el of elements.sessionForm.querySelectorAll('input,textarea'))el.disabled=ro;
@@ -390,12 +405,139 @@ async function saveSession(event){
     observers:splitPeople(elements.sessionObservers.value),identifiers:splitPeople(elements.sessionIdentifiers.value),
     recorder:elements.sessionRecorder.value,weather:elements.sessionWeather.value,remark:elements.sessionRemark.value};
   try{
-    if(sessionDialogMode==='edit'){const r=await updateSession(elements.sessionId.value,data);if(!r)throw Error('场次不存在或已删除，无法修改。');}
-    else await createSession(data);
-    closeSessionDialog();await loadDashboard(sessionDialogMode==='edit'?'场次修改已保存。':'调查场次创建成功。');
+    let savedSession;
+    if(sessionDialogMode==='edit'){savedSession=await updateSession(elements.sessionId.value,data);if(!savedSession)throw Error('场次不存在或已删除，无法修改。');}
+    else savedSession=await createSession(data);
+    closeSessionDialog();
+    await loadDashboard(sessionDialogMode==='edit'?'场次修改已保存。':'调查场次创建成功。');
+    const transect=await getTransect(savedSession.transect_record_id);
+    openSessionDialog('view',savedSession,transect);
   }catch(error){elements.sessionFormError.textContent=error?.message||'保存失败，请检查输入。';}
   finally{elements.saveSession.disabled=false;}
 }
+
+const BEHAVIOR_OPTIONS = ['晒背','运动','交配','争斗','觅食','休息'];
+const EVIDENCE_OPTIONS = ['目击','粪便','声音','痕迹','遗留物'];
+const ANIMAL_FIELD_META = {
+  animal_group:{label:'动物类群',type:'select',required:true},
+  subject:{label:'调查对象',type:'text'},
+  total_count:{label:'个体总数',type:'number'},
+  male_count:{label:'雄性数量',type:'number'},
+  female_count:{label:'雌性数量',type:'number'},
+  adult_count:{label:'成体数量',type:'number'},
+  subadult_count:{label:'亚成体数量',type:'number'},
+  juvenile_count:{label:'幼体数量',type:'number'},
+  tadpole_count:{label:'蝌蚪数量',type:'number'},
+  egg_count:{label:'卵数量',type:'number'},
+  perpendicular_distance_m:{label:'截距（m）',type:'distance'},
+  local_habitat:{label:'局部生境',type:'text'},
+  behavior_type:{label:'行为类型',type:'checks',options:BEHAVIOR_OPTIONS},
+  evidence_type:{label:'证据类型',type:'checks',options:EVIDENCE_OPTIONS},
+  remark:{label:'备注',type:'textarea'}
+};
+function animalFieldConfig(config,key){
+  return config?.record?.[key] || {enabled:false,required:false};
+}
+function renderAnimalFormFields(config,record=null){
+  const host=elements.animalFormFields;
+  const keys=FIELD_CATALOG.record.map(field=>field.key);
+  host.innerHTML=keys.map(key=>{
+    const meta=ANIMAL_FIELD_META[key];
+    const setting=animalFieldConfig(config,key);
+    const value=record?.[key];
+    const hasOldValue=Array.isArray(value)?value.length>0:value!==null&&value!==undefined&&value!=='';
+    const enabled=setting.enabled===true || (Boolean(record)&&hasOldValue);
+    if(!enabled)return '';
+    const locked=setting.enabled!==true && Boolean(record)&&hasOldValue;
+    const required=setting.required===true && !locked;
+    const label=meta.label+(required?' <span>*</span>':'')+(locked?'（历史字段，只读）':'');
+    if(meta.type==='select'){
+      return `<label for="animal_${key}">${label}</label><select id="animal_${key}" data-animal-field="${key}" ${required?'required':''} ${locked?'disabled':''}><option value="">请选择</option>${ANIMAL_GROUPS.map(v=>`<option value="${escapeHtml(v)}" ${value===v?'selected':''}>${escapeHtml(v)}</option>`).join('')}</select>`;
+    }
+    if(meta.type==='checks'){
+      const selected=Array.isArray(value)?value:[];
+      return `<fieldset class="animal-choice-group"><legend>${label}</legend><div class="animal-choice-list">${meta.options.map(option=>`<label><input type="checkbox" data-animal-field="${key}" value="${escapeHtml(option)}" ${selected.includes(option)?'checked':''} ${locked?'disabled':''}><span>${escapeHtml(option)}</span></label>`).join('')}</div></fieldset>`;
+    }
+    if(locked){
+      const display=meta.type==='textarea'?String(value):String(value);
+      return `<label>${label}</label><div class="animal-readonly-value">${escapeHtml(display)}</div>`;
+    }
+    if(meta.type==='textarea'){
+      return `<label for="animal_${key}">${label}</label><textarea id="animal_${key}" data-animal-field="${key}" rows="3" ${required?'required':''}>${escapeHtml(value??'')}</textarea>`;
+    }
+    const inputType=meta.type==='number'||meta.type==='distance'?'number':'text';
+    const step=meta.type==='distance'?'0.1':'1';
+    const min=inputType==='number'?'min="0"':'';
+    return `<label for="animal_${key}">${label}</label><input id="animal_${key}" data-animal-field="${key}" type="${inputType}" ${inputType==='number'?min:''} ${inputType==='number'?`step="${step}"`:''} value="${escapeHtml(value??'')}" ${required?'required':''}>`;
+  }).join('');
+}
+function openAnimalDialog(mode,record=null){
+  animalDialogMode=mode;
+  elements.animalForm.reset();
+  elements.animalFormError.textContent='';
+  elements.animalRecordId.value=record?.record_id||'';
+  elements.animalDialogTitle.textContent=mode==='edit'?'编辑动物事件':'新增动物事件';
+  renderAnimalFormFields(activeAnimalConfig,record);
+  elements.saveAnimal.textContent=mode==='edit'?'保存修改':'保存记录';
+  elements.animalDialog.showModal();
+}
+async function loadSessionAnimalRecords(sessionId){
+  const records=await listAnimalRecords({session_id:sessionId});
+  if(!elements.sessionAnimalRecords)return;
+  if(!records.length){
+    elements.sessionAnimalRecords.innerHTML=emptyState('本场次暂无动物事件记录。');
+    return;
+  }
+  elements.sessionAnimalRecords.innerHTML=records.map(record=>{
+    const counts=[['总数',record.total_count],['雄',record.male_count],['雌',record.female_count],['幼体',record.juvenile_count]]
+      .filter(([,v])=>v!==null&&v!==undefined).map(([k,v])=>`${k}：${v}`).join(' · ');
+    const subtitle=[record.animal_group,record.subject,counts].filter(Boolean).join(' · ');
+    return `<article class="record-card animal-record-card"><div class="record-main"><div class="record-title">${escapeHtml(record.event_id||'未分配编号')}</div><div class="record-subtitle">${escapeHtml(subtitle||'未填写对象信息')}</div>${record.remark?`<div class="record-remark">${escapeHtml(record.remark)}</div>`:''}</div><div class="record-actions"><button class="button button-small button-secondary" data-animal-action="edit" data-id="${escapeHtml(record.record_id)}" type="button">编辑</button><button class="button button-small button-danger" data-animal-action="delete" data-id="${escapeHtml(record.record_id)}" type="button">删除</button></div></article>`;
+  }).join('');
+}
+async function saveAnimal(event){
+  event.preventDefault();
+  elements.saveAnimal.disabled=true;
+  elements.animalFormError.textContent='';
+  const data={session_id:activeAnimalSession};
+  for(const key of Object.keys(ANIMAL_FIELD_META)){
+    const meta=ANIMAL_FIELD_META[key];
+    if(meta.type==='checks'){
+      data[key]=[...elements.animalFormFields.querySelectorAll(`input[data-animal-field="${key}"]:checked`)].map(input=>input.value);
+    }else{
+      const input=elements.animalFormFields.querySelector(`[data-animal-field="${key}"]`);
+      if(input)data[key]=input.value;
+    }
+  }
+  try{
+    if(animalDialogMode==='edit'){
+      const updated=await updateAnimalRecord(elements.animalRecordId.value,data);
+      if(!updated)throw new Error('动物记录不存在或已删除，无法修改。');
+    }else{
+      await createAnimalRecord(data);
+    }
+    if(elements.animalDialog.open)elements.animalDialog.close();
+    await loadSessionAnimalRecords(activeAnimalSession);
+    await loadDashboard('动物事件记录已保存。');
+  }catch(error){
+    console.error('动物事件保存失败：',error);
+    elements.animalFormError.textContent=error?.message||'保存失败，请检查填写内容。';
+  }finally{elements.saveAnimal.disabled=false;}
+}
+async function handleAnimalAction(action,id){
+  try{
+    const record=await getAnimalRecord(id);
+    if(!record||record.deleted_at)return;
+    if(action==='edit'){openAnimalDialog('edit',record);return;}
+    if(action==='delete'){
+      if(!window.confirm(`确定删除事件记录“${record.event_id}”吗？事件编号将永久保留，不会重新使用。`))return;
+      await softDeleteAnimalRecord(id);
+      await loadSessionAnimalRecords(activeAnimalSession);
+      await loadDashboard('动物事件记录已删除。');
+    }
+  }catch(error){console.error('动物事件操作失败：',error);setStatus(`动物事件操作失败：${error?.message||'未知错误'}`,true);}
+}
+
 async function handleSessionAction(action,id){
   try{
     const session=await getSession(id);if(!session||session.deleted_at){await loadDashboard('场次已不存在，列表已刷新。');return;}
@@ -583,6 +725,15 @@ elements.transects.addEventListener('click',event=>{const b=event.target.closest
 elements.sessions.addEventListener('click',event=>{const b=event.target.closest('button[data-session-action][data-id]');if(b)handleSessionAction(b.dataset.sessionAction,b.dataset.id);});
 elements.transectForm.addEventListener('submit',saveTransect);
 elements.sessionForm.addEventListener('submit',saveSession);
+elements.animalForm.addEventListener('submit',saveAnimal);
+elements.sessionAnimalRecords.addEventListener('click',event=>{
+  const add=event.target.closest('[data-action="add-animal-record"]');
+  if(add){openAnimalDialog('create');return;}
+  const button=event.target.closest('button[data-animal-action][data-id]');
+  if(button)handleAnimalAction(button.dataset.animalAction,button.dataset.id);
+});
+$('closeAnimalDialog').addEventListener('click',()=>elements.animalDialog.close());
+$('cancelAnimalDialog').addEventListener('click',()=>elements.animalDialog.close());
 $('closeTransectDialog').addEventListener('click',closeTransectDialog);
 $('cancelTransectDialog').addEventListener('click',closeTransectDialog);
 $('closeSessionDialog').addEventListener('click',closeSessionDialog);
