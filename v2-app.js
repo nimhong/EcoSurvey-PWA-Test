@@ -509,6 +509,14 @@ async function saveAnimal(event){
       if(input)data[key]=input.value;
     }
   }
+  for(const [key,meta] of Object.entries(ANIMAL_FIELD_META)){
+    if(!animalFieldConfig(activeAnimalConfig,key).required || meta.type!=='checks')continue;
+    if(!data[key]?.length){
+      elements.animalFormError.textContent=`${meta.label}至少选择一项。`;
+      elements.saveAnimal.disabled=false;
+      return;
+    }
+  }
   try{
     if(animalDialogMode==='edit'){
       const updated=await updateAnimalRecord(elements.animalRecordId.value,data);
