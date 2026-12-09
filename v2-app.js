@@ -420,7 +420,9 @@ function renderSessions(sessions,transectById){
   if(!sessions.length){elements.sessions.innerHTML=emptyState('暂无调查场次。进入样线后可创建默认场次，或选择再次调查。');return;}
   elements.sessions.innerHTML=sessions.map(s=>{
     const t=transectById.get(s.transect_record_id);
-    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml(`${s.survey_date} · ${s.session_number}`)}</div><div class="record-subtitle">${escapeHtml(t?`样线：${t.transect_code}`:'关联样线不可用')}${s.observers?.length?` · 调查人员：${escapeHtml(s.observers.join('、'))}`:''}</div></div><div class="record-actions"><span class="record-tag">${escapeHtml(s.weather||'未记录天气')}</span><button class="button button-small button-secondary" data-session-action="view" data-id="${escapeHtml(s.session_id)}" type="button">查看</button><button class="button button-small button-secondary" data-session-action="edit" data-id="${escapeHtml(s.session_id)}" type="button">编辑</button><button class="button button-small button-danger" data-session-action="delete" data-id="${escapeHtml(s.session_id)}" type="button">删除</button></div></article>`;
+    const primaryTitle = `${s.survey_date} · ${t?.transect_code || '样线不可用'}`;
+    const subtitle = [`调查场次：${s.session_number || '未编号'}`,s.observers?.length?`调查人员：${s.observers.join('、')}`:'' ].filter(Boolean).join(' · ');
+    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml(primaryTitle)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div></div><div class="record-actions"><span class="record-tag">${escapeHtml(s.weather||'未记录天气')}</span><button class="button button-small button-secondary" data-session-action="view" data-id="${escapeHtml(s.session_id)}" type="button">查看</button><button class="button button-small button-secondary" data-session-action="edit" data-id="${escapeHtml(s.session_id)}" type="button">编辑</button><button class="button button-small button-danger" data-session-action="delete" data-id="${escapeHtml(s.session_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
 
