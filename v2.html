@@ -59,6 +59,12 @@
       <div id="sessionsList" class="record-list"></div>
     </section>
 
+    <section id="trashBin" class="data-section trash-section">
+      <div class="section-heading"><div><p class="eyebrow">05 · RECYCLE BIN</p><h2>回收站</h2></div><div class="section-meta">已删除场次 <strong id="trashSessionCount">0</strong> · 独立删除事件 <strong id="trashAnimalCount">0</strong></div></div>
+      <div class="trash-subsection"><h3>调查场次</h3><div id="trashSessionsList" class="record-list"></div></div>
+      <div class="trash-subsection"><h3>动物事件记录</h3><div id="trashAnimalsList" class="record-list"></div></div>
+      <p class="field-config-hint">场次级联删除的动物事件不单独列出，恢复场次时会一并恢复。当前版本提供恢复操作，暂不提供永久删除，避免误删后无法恢复。</p>
+    </section>
     <footer class="page-footer">
       <span>EcoSurvey V2</span>
       <span id="lastUpdated">尚未读取</span>
