@@ -6,8 +6,14 @@ import {
   softDeleteProject
 } from './project-service.js';
 import { createTask, getTask, listTasks, updateTask, softDeleteTask } from './task-service.js';
-import { listTransects } from './transect-service.js';
-import { listSessions } from './session-service.js';
+import {
+  createTransect, getTransect, listTransects, updateTransect,
+  copyTransect, softDeleteTransect
+} from './transect-service.js';
+import {
+  createSession, getSession, listSessions, updateSession,
+  getSuggestedSessionData, softDeleteSession, getBeijingDate
+} from './session-service.js';
 
 const $ = id => document.getElementById(id);
 
@@ -21,6 +27,19 @@ const elements = {
   sessions: $('sessionsList'),
   addProject: $('addProjectButton'),
   addTask: $('addTaskButton'),
+  addTransect: $('addTransectButton'),
+  transectDialog: $('transectDialog'), transectForm: $('transectForm'),
+  transectDialogTitle: $('transectDialogTitle'), transectId: $('transectId'),
+  transectCode: $('transectCode'), transectName: $('transectName'),
+  transectTask: $('transectTask'), transectRemark: $('transectRemark'),
+  transectFormError: $('transectFormError'), saveTransect: $('saveTransectButton'),
+  sessionDialog: $('sessionDialog'), sessionForm: $('sessionForm'),
+  sessionDialogTitle: $('sessionDialogTitle'), sessionId: $('sessionId'),
+  sessionTransectId: $('sessionTransectId'), sessionDate: $('sessionDate'),
+  sessionObservers: $('sessionObservers'), sessionIdentifiers: $('sessionIdentifiers'),
+  sessionRecorder: $('sessionRecorder'), sessionWeather: $('sessionWeather'),
+  sessionRemark: $('sessionRemark'), sessionFormError: $('sessionFormError'),
+  saveSession: $('saveSessionButton'),
   taskDialog: $('taskDialog'), taskForm: $('taskForm'), taskDialogTitle: $('taskDialogTitle'),
   taskId: $('taskId'), taskName: $('taskName'), taskProject: $('taskProject'),
   taskStatus: $('taskStatus'), taskStartDate: $('taskStartDate'), taskEndDate: $('taskEndDate'),
@@ -41,6 +60,8 @@ const elements = {
 
 let projectDialogMode = 'create';
 let taskDialogMode = 'create';
+let transectDialogMode = 'create';
+let sessionDialogMode = 'create';
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -156,6 +177,22 @@ async function saveTask(event){
   finally{elements.saveTask.disabled=false;}
 }
 
+function renderTransects(transects,taskById){
+  if(!transects.length){elements.transects.innerHTML=emptyState('暂无样线。点击“新建样线”建立调查样线。');return;}
+  elements.transects.innerHTML=transects.map(t=>{
+    const task=t.task_id?taskById.get(t.task_id):null;
+    const subtitle=[`系统编号：${t.system_code}`,task?`任务：${task.task_name}`:'独立样线'].join(' · ');
+    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml([t.transect_code,t.transect_name].filter(Boolean).join(' · '))}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div>${t.remark?`<div class="record-remark">${escapeHtml(t.remark)}</div>`:''}</div><div class="record-actions"><button class="button button-small button-primary" data-transect-action="enter" data-id="${escapeHtml(t.transect_record_id)}" type="button">进入调查</button><button class="button button-small button-secondary" data-transect-action="again" data-id="${escapeHtml(t.transect_record_id)}" type="button">再次调查</button><button class="button button-small button-secondary" data-transect-action="view" data-id="${escapeHtml(t.transect_record_id)}" type="button">查看</button><button class="button button-small button-secondary" data-transect-action="edit" data-id="${escapeHtml(t.transect_record_id)}" type="button">编辑</button><button class="button button-small button-secondary" data-transect-action="copy" data-id="${escapeHtml(t.transect_record_id)}" type="button">复制</button><button class="button button-small button-danger" data-transect-action="delete" data-id="${escapeHtml(t.transect_record_id)}" type="button">删除</button></div></article>`;
+  }).join('');
+}
+function renderSessions(sessions,transectById){
+  if(!sessions.length){elements.sessions.innerHTML=emptyState('暂无调查场次。进入样线后可创建默认场次，或选择再次调查。');return;}
+  elements.sessions.innerHTML=sessions.map(s=>{
+    const t=transectById.get(s.transect_record_id);
+    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml(`${s.survey_date} · ${s.session_number}`)}</div><div class="record-subtitle">${escapeHtml(t?`样线：${t.transect_code}`:'关联样线不可用')}${s.observers?.length?` · 调查人员：${escapeHtml(s.observers.join('、'))}`:''}</div></div><div class="record-actions"><span class="record-tag">${escapeHtml(s.weather||'未记录天气')}</span><button class="button button-small button-secondary" data-session-action="view" data-id="${escapeHtml(s.session_id)}" type="button">查看</button><button class="button button-small button-secondary" data-session-action="edit" data-id="${escapeHtml(s.session_id)}" type="button">编辑</button><button class="button button-small button-danger" data-session-action="delete" data-id="${escapeHtml(s.session_id)}" type="button">删除</button></div></article>`;
+  }).join('');
+}
+
 function setStatus(message, isError = false) {
   elements.status.textContent = message;
   elements.status.classList.toggle('error', isError);
@@ -194,30 +231,8 @@ async function loadDashboard(successMessage = '数据读取成功。') {
 
     renderTasks(tasks, projects);
 
-    renderRecords(
-      elements.transects, transects,
-      item => [item.transect_code, item.transect_name].filter(Boolean).join(' · '),
-      item => {
-        const task = item.task_id ? taskById.get(item.task_id) : null;
-        return [`系统编号：${item.system_code}`, task ? `任务：${task.task_name}` : '独立样线'].join(' · ');
-      },
-      item => item.transect_group_id ? '分组样线' : '普通样线',
-      '暂无样线。'
-    );
-
-    renderRecords(
-      elements.sessions, sessions,
-      item => `${item.survey_date} · ${item.session_number}`,
-      item => {
-        const transect = transectById.get(item.transect_record_id);
-        return [
-          transect ? `样线：${transect.transect_code}` : '关联样线不可用',
-          item.observers?.length ? `调查人员：${item.observers.join('、')}` : ''
-        ].filter(Boolean).join(' · ');
-      },
-      item => item.weather || '未记录天气',
-      '暂无调查场次。'
-    );
+    renderTransects(transects, taskById);
+    renderSessions(sessions, transectById);
 
     elements.lastUpdated.textContent = `最近读取：${new Date().toLocaleString('zh-CN', { hour12: false })}`;
     setStatus(successMessage);
@@ -330,6 +345,15 @@ async function saveProject(event) {
 elements.refresh.addEventListener('click', () => loadDashboard());
 elements.addProject.addEventListener('click', () => openProjectDialog('create'));
 elements.addTask.addEventListener('click', async () => openTaskDialog('create', null, await listProjects()));
+elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',null,await listTasks()));
+elements.transects.addEventListener('click',event=>{const b=event.target.closest('button[data-transect-action][data-id]');if(b)handleTransectAction(b.dataset.transectAction,b.dataset.id);});
+elements.sessions.addEventListener('click',event=>{const b=event.target.closest('button[data-session-action][data-id]');if(b)handleSessionAction(b.dataset.sessionAction,b.dataset.id);});
+elements.transectForm.addEventListener('submit',saveTransect);
+elements.sessionForm.addEventListener('submit',saveSession);
+$('closeTransectDialog').addEventListener('click',closeTransectDialog);
+$('cancelTransectDialog').addEventListener('click',closeTransectDialog);
+$('closeSessionDialog').addEventListener('click',closeSessionDialog);
+$('cancelSessionDialog').addEventListener('click',closeSessionDialog);
 elements.tasks.addEventListener('click', event => { const b=event.target.closest('button[data-task-action][data-id]'); if(b) handleTaskAction(b.dataset.taskAction,b.dataset.id); });
 elements.taskForm.addEventListener('submit', saveTask);
 $('closeTaskDialog').addEventListener('click', closeTaskDialog);
