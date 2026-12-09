@@ -12,11 +12,11 @@ import {
 } from './transect-service.js';
 import {
   createSession, getSession, listSessions, updateSession,
-  softDeleteSession, getBeijingDate
+  softDeleteSession, restoreSession, getBeijingDate
 } from './session-service.js';
 import {
   ANIMAL_GROUPS, createAnimalRecord, getAnimalRecord,
-  listAnimalRecords, updateAnimalRecord, softDeleteAnimalRecord
+  listAnimalRecords, updateAnimalRecord, softDeleteAnimalRecord, restoreAnimalRecord
 } from './animal-service.js';
 
 
@@ -97,6 +97,8 @@ const elements = {
   tasks: $('tasksList'),
   transects: $('transectsList'),
   sessions: $('sessionsList'),
+  trashSessions: $('trashSessionsList'), trashAnimals: $('trashAnimalsList'),
+  trashSessionCount: $('trashSessionCount'), trashAnimalCount: $('trashAnimalCount'),
   addProject: $('addProjectButton'),
   addTask: $('addTaskButton'),
   addTransect: $('addTransectButton'),
@@ -585,6 +587,54 @@ function renderSessions(sessions,transectById){
   }).join('');
 }
 
+
+function renderTrash(deletedSessions,deletedAnimals,activeSessions,transectById){
+  elements.trashSessionCount.textContent=String(deletedSessions.length);
+  elements.trashAnimalCount.textContent=String(deletedAnimals.length);
+  if(!deletedSessions.length){
+    elements.trashSessions.innerHTML=emptyState('没有已删除的调查场次。');
+  }else{
+    elements.trashSessions.innerHTML=deletedSessions.map(session=>{
+      const transect=transectById.get(session.transect_record_id);
+      const cascaded=Number(session.deleted_at?1:0);
+      return `<article class="record-card trash-record-card"><div class="record-main"><div class="record-title">${escapeHtml(session.survey_date)} · ${escapeHtml(transect?.transect_code||'样线不可用')} · ${escapeHtml(session.session_number||'')}</div><div class="record-subtitle">调查场次已删除 · ${escapeHtml(session.deleted_at||'')}</div></div><div class="record-actions"><button class="button button-small button-primary" data-trash-action="restore-session" data-id="${escapeHtml(session.session_id)}" type="button">恢复场次及其记录</button></div></article>`;
+    }).join('');
+  }
+  if(!deletedAnimals.length){
+    elements.trashAnimals.innerHTML=emptyState('没有单独删除的动物事件记录。');
+  }else{
+    const sessionById=new Map([...activeSessions].map(item=>[item.session_id,item]));
+    elements.trashAnimals.innerHTML=deletedAnimals.map(record=>{
+      const session=sessionById.get(record.session_id);
+      const title=record.event_id||'未分配编号';
+      const subtitle=[record.animal_group,record.subject,session?`${session.survey_date} · ${session.session_number}`:'所属场次已删除'].filter(Boolean).join(' · ');
+      return `<article class="record-card trash-record-card"><div class="record-main"><div class="record-title">${escapeHtml(title)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div></div><div class="record-actions"><button class="button button-small button-primary" data-trash-action="restore-animal" data-id="${escapeHtml(record.record_id)}" type="button" ${session?'':'disabled'}>恢复记录</button></div></article>`;
+    }).join('');
+  }
+}
+async function handleTrashAction(action,id){
+  try{
+    if(action==='restore-session'){
+      const confirmed=window.confirm('恢复该调查场次？本次由场次级联删除的动物事件记录和草稿也会一并恢复。');
+      if(!confirmed)return;
+      const result=await restoreSession(id);
+      if(!result)throw new Error('无法恢复。请先恢复所属项目、任务和样线，再恢复该场次。');
+      await loadDashboard('调查场次及其级联记录已恢复。');
+      return;
+    }
+    if(action==='restore-animal'){
+      const confirmed=window.confirm('确定恢复这条动物事件记录吗？');
+      if(!confirmed)return;
+      const result=await restoreAnimalRecord(id);
+      if(!result)throw new Error('该记录已不存在或当前状态无法恢复。');
+      await loadDashboard('动物事件记录已恢复。');
+    }
+  }catch(error){
+    console.error('回收站操作失败：',error);
+    setStatus(`回收站操作失败：${error?.message||'未知错误'}`,true);
+  }
+}
+
 function setStatus(message, isError = false) {
   elements.status.textContent = message;
   elements.status.classList.toggle('error', isError);
@@ -597,11 +647,13 @@ async function loadDashboard(successMessage = '数据读取成功。') {
   setStatus('正在读取 V2 数据库…');
 
   try {
-    const [projects, tasks, transects, sessions] = await Promise.all([
+    const [projects, tasks, transects, sessions, deletedSessions, allAnimalRecords] = await Promise.all([
       listProjects(),
       listTasks(),
       listTransects(),
-      listSessions()
+      listSessions(),
+      listSessions({includeDeleted:true}),
+      listAnimalRecords({includeDeleted:true})
     ]);
 
     const projectById = new Map(projects.map(item => [item.project_id, item]));
@@ -625,6 +677,7 @@ async function loadDashboard(successMessage = '数据读取成功。') {
 
     renderTransects(transects, taskById);
     renderSessions(sessions, transectById);
+    renderTrash(deletedSessions.filter(item=>item.deleted_at),allAnimalRecords.filter(item=>item.deleted_at&&!item.deleted_by_cascade),sessions,transectById);
 
     elements.lastUpdated.textContent = `最近读取：${new Date().toLocaleString('zh-CN', { hour12: false })}`;
     setStatus(successMessage);
@@ -740,6 +793,10 @@ elements.addTask.addEventListener('click', async () => openTaskDialog('create', 
 elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',null,await listTasks()));
 elements.transects.addEventListener('click',event=>{const b=event.target.closest('button[data-transect-action][data-id]');if(b)handleTransectAction(b.dataset.transectAction,b.dataset.id);});
 elements.sessions.addEventListener('click',event=>{const b=event.target.closest('button[data-session-action][data-id]');if(b)handleSessionAction(b.dataset.sessionAction,b.dataset.id);});
+$('trashBin').addEventListener('click',event=>{
+  const button=event.target.closest('button[data-trash-action][data-id]');
+  if(button)handleTrashAction(button.dataset.trashAction,button.dataset.id);
+});
 elements.transectForm.addEventListener('submit',saveTransect);
 elements.sessionForm.addEventListener('submit',saveSession);
 elements.animalForm.addEventListener('submit',saveAnimal);
