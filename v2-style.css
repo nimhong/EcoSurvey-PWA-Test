@@ -86,3 +86,7 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
 .task-card{align-items:center}
 .task-card .record-actions{align-items:center}
 @media(max-width:620px){.task-card{align-items:flex-start;flex-direction:column}.task-card .record-actions{width:100%;justify-content:flex-start}.task-date-grid{grid-template-columns:1fr}}
+
+.transect-dialog,.session-dialog{max-height:90vh}
+.record-actions{max-width:100%}
+@media(max-width:620px){.record-card{flex-direction:column}.record-actions{width:100%;justify-content:flex-start}}
