@@ -137,24 +137,26 @@ function normalizeAnimalGroup(value) {
 function validateCounts(record) {
     const total = record.total_count;
 
-    if (total !== null && total !== undefined) {
-        const sexValues = [record.male_count, record.female_count];
-        if (sexValues.every(value => value !== null && value !== undefined)) {
-            if (sexValues[0] + sexValues[1] > total) {
-                throw new Error('雄性数量与雌性数量之和不能超过个体总数。');
-            }
-        }
+    if (total === null || total === undefined) return;
 
-        const ageValues = [
-            record.adult_count,
-            record.subadult_count,
-            record.juvenile_count
-        ];
-        if (ageValues.every(value => value !== null && value !== undefined)) {
-            if (ageValues.reduce((sum, value) => sum + value, 0) > total) {
-                throw new Error('成体、亚成体和幼体数量之和不能超过个体总数。');
-            }
-        }
+    // 只汇总实际填写的分类数量；未填写项不影响校验。
+    const sexTotal = [record.male_count, record.female_count]
+        .filter(value => value !== null && value !== undefined)
+        .reduce((sum, value) => sum + value, 0);
+    if (sexTotal > total) {
+        throw new Error('雄性数量与雌性数量之和不能超过个体总数。');
+    }
+
+    // 年龄分类仅统计成体、亚成体和幼体；蝌蚪、卵不参与此项校验。
+    const ageTotal = [
+        record.adult_count,
+        record.subadult_count,
+        record.juvenile_count
+    ]
+        .filter(value => value !== null && value !== undefined)
+        .reduce((sum, value) => sum + value, 0);
+    if (ageTotal > total) {
+        throw new Error('成体、亚成体和幼体数量之和不能超过个体总数。');
     }
 }
 
