@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v9-recycle-bin';
+const CACHE_NAME = 'ecosurvey-pwa-v10-drafts';
 const APP_SHELL = [
   './',
   './index.html',
@@ -13,6 +13,7 @@ const APP_SHELL = [
   './transect-service.js',
   './session-service.js',
   './animal-service.js',
+  './draft-service.js',
   './db.js',
   './backup-service.js',
   './integrity-service.js',
