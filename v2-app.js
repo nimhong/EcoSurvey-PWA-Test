@@ -20,6 +20,7 @@ import {
 } from './animal-service.js';
 import { createDraft, getDraft, listDrafts, updateDraft, softDeleteDraft } from './draft-service.js';
 import { checkDataIntegrity } from './integrity-service.js';
+import { downloadBackup, importBackupText, getLatestAutomaticBackupInfo, restoreLatestAutomaticBackup } from './backup-service.js';
 
 
 const FIELD_CATALOG = Object.freeze({
@@ -96,6 +97,11 @@ const elements = {
   integrityButton: $('integrityCheckButton'),
   integritySummary: $('integritySummary'),
   integrityResults: $('integrityResults'),
+  backupExportButton: $('backupExportButton'),
+  backupImportButton: $('backupImportButton'),
+  backupFileInput: $('backupFileInput'),
+  backupRestoreButton: $('backupRestoreButton'),
+  backupInfo: $('backupInfo'),
   status: $('statusMessage'),
   lastUpdated: $('lastUpdated'),
   projects: $('projectsList'),
@@ -714,6 +720,77 @@ async function handleTrashAction(action,id){
 }
 
 
+
+async function refreshBackupInfo() {
+  const info = await getLatestAutomaticBackupInfo();
+  if (!info) {
+    elements.backupInfo.textContent = '尚无导入前自动备份。';
+    elements.backupRestoreButton.disabled = true;
+    return;
+  }
+  const count = Object.values(info.record_counts || {}).reduce((sum, value) => sum + value, 0);
+  elements.backupInfo.textContent = `最近自动备份：${new Date(info.created_at).toLocaleString('zh-CN', {hour12:false})} · ${count} 条记录`;
+  elements.backupRestoreButton.disabled = false;
+}
+
+async function handleBackupExport() {
+  elements.backupExportButton.disabled = true;
+  try {
+    const result = await downloadBackup();
+    setStatus(`完整备份已导出：${result.file_name}`);
+  } catch (error) {
+    console.error('备份导出失败：', error);
+    setStatus(`备份导出失败：${error?.message || '未知错误'}`, true);
+  } finally {
+    elements.backupExportButton.disabled = false;
+  }
+}
+
+async function handleBackupImport(file) {
+  if (!file) return;
+  const confirmed = window.confirm(
+    '导入备份将完整替换当前 V2 数据。系统会先自动保存当前全部数据，导入失败时由数据库事务回滚。\n\n确定继续吗？'
+  );
+  if (!confirmed) {
+    elements.backupFileInput.value = '';
+    return;
+  }
+  elements.backupImportButton.disabled = true;
+  try {
+    const text = await file.text();
+    const result = await importBackupText(text);
+    await loadDashboard('备份导入成功，当前数据已全量替换。');
+    await refreshBackupInfo();
+    setStatus(`备份导入成功，共导入 ${Object.values(result.record_counts).reduce((sum,value)=>sum+value,0)} 条记录；导入前自动备份已保存。`);
+  } catch (error) {
+    console.error('备份导入失败：', error);
+    setStatus(`备份导入失败：${error?.message || '未知错误'}；当前正式数据未被替换。`, true);
+    await refreshBackupInfo().catch(() => {});
+  } finally {
+    elements.backupImportButton.disabled = false;
+    elements.backupFileInput.value = '';
+  }
+}
+
+async function handleBackupRestore() {
+  const confirmed = window.confirm(
+    '恢复将用最近一次导入前自动备份完整替换当前 V2 数据。此操作会覆盖当前数据，确定恢复吗？'
+  );
+  if (!confirmed) return;
+  elements.backupRestoreButton.disabled = true;
+  try {
+    const result = await restoreLatestAutomaticBackup();
+    await loadDashboard('最近一次导入前自动备份已恢复。');
+    await refreshBackupInfo();
+    setStatus(`自动备份恢复成功，共恢复 ${Object.values(result.record_counts).reduce((sum,value)=>sum+value,0)} 条记录。`);
+  } catch (error) {
+    console.error('自动备份恢复失败：', error);
+    setStatus(`自动备份恢复失败：${error?.message || '未知错误'}`, true);
+  } finally {
+    elements.backupRestoreButton.disabled = false;
+  }
+}
+
 function renderIntegrityResult(result) {
   const counts = result.record_counts;
   const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
@@ -913,6 +990,10 @@ async function saveProject(event) {
 
 elements.refresh.addEventListener('click', () => loadDashboard());
 elements.integrityButton.addEventListener('click', runIntegrityCheck);
+elements.backupExportButton.addEventListener('click', handleBackupExport);
+elements.backupImportButton.addEventListener('click', () => elements.backupFileInput.click());
+elements.backupFileInput.addEventListener('change', event => handleBackupImport(event.target.files?.[0]));
+elements.backupRestoreButton.addEventListener('click', handleBackupRestore);
 elements.addProject.addEventListener('click', () => openProjectDialog('create'));
 elements.addTask.addEventListener('click', async () => openTaskDialog('create', null, await listProjects()));
 elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',null,await listTasks()));
@@ -975,3 +1056,4 @@ $('closeProjectDialog').addEventListener('click', closeProjectDialog);
 $('cancelProjectDialog').addEventListener('click', closeProjectDialog);
 
 loadDashboard();
+refreshBackupInfo().catch(error => console.error('读取自动备份信息失败：', error));
