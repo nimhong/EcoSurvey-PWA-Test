@@ -697,7 +697,7 @@ async function renderEventsPage(){
   draftsHost.innerHTML=drafts.length?drafts.map(draft=>{const data=draft.form_data||{};return `<article class="record-card draft-record-card"><div class="record-main"><div class="record-title">未完成草稿</div><div class="record-subtitle">${escapeHtml([data.animal_group,data.subject].filter(Boolean).join(' · ')||'尚未填写调查对象')}</div></div><div class="record-actions"><button class="button button-small button-secondary" data-draft-action="edit" data-id="${escapeHtml(draft.draft_id)}" type="button">继续填写</button><button class="button button-small button-danger" data-draft-action="delete" data-id="${escapeHtml(draft.draft_id)}" type="button">删除草稿</button></div></article>`;}).join(''):emptyState('本场次暂无未完成草稿。');
 }
 function buildAnimalNote(record){
-  return FIELD_CATALOG.record.filter(field=>{const value=record[field.key];return Array.isArray(value)?value.length>0:value!==null&&value!==undefined&&String(value).trim()!=='';}).map(field=>field.label+'：'+(Array.isArray(record[field.key])?record[field.key].join('、'):record[field.key])).join('\\n');
+  return FIELD_CATALOG.record.filter(field=>{const value=record[field.key];return Array.isArray(value)?value.length>0:value!==null&&value!==undefined&&String(value).trim()!=='';}).map(field=>field.label+'：'+(Array.isArray(record[field.key])?record[field.key].join('、'):record[field.key])).join('\n');
 }
 
 async function loadSessionDrafts(sessionId){
