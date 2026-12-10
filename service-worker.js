@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v11-integrity';
+const CACHE_NAME = 'ecosurvey-pwa-v12-backup';
 const APP_SHELL = [
   './',
   './index.html',
