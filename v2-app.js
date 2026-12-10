@@ -586,7 +586,7 @@ async function loadSessionAnimalRecords(sessionId){
     const counts=[['总数',record.total_count],['雄',record.male_count],['雌',record.female_count],['幼体',record.juvenile_count]]
       .filter(([,v])=>v!==null&&v!==undefined).map(([k,v])=>`${k}：${v}`).join(' · ');
     const subtitle=[record.animal_group,record.subject,counts].filter(Boolean).join(' · ');
-    return `<article class="record-card animal-record-card"><div class="record-main"><div class="record-title">${escapeHtml(record.event_id||'未分配编号')}</div><div class="record-subtitle">${escapeHtml(subtitle||'未填写对象信息')}</div>${record.remark?`<div class="record-remark">${escapeHtml(record.remark)}</div>`:''}</div><div class="record-actions"><button class="button button-small button-secondary" data-animal-action="edit" data-id="${escapeHtml(record.record_id)}" type="button">编辑</button><button class="button button-small button-danger" data-animal-action="delete" data-id="${escapeHtml(record.record_id)}" type="button">删除</button></div></article>`;
+    return `<article class="record-card animal-record-card"><div class="record-main"><div class="record-title">${escapeHtml(record.event_id||'未分配编号')}</div><div class="record-subtitle">${escapeHtml(subtitle||'未填写对象信息')}</div>${record.remark?`<div class="record-remark">${escapeHtml(record.remark)}</div>`:''}</div><div class="record-actions"><button class="button button-small button-secondary" data-animal-action="copy-note" data-id="${escapeHtml(record.record_id)}" type="button">复制备注</button><button class="button button-small button-secondary" data-animal-action="edit" data-id="${escapeHtml(record.record_id)}" type="button">编辑</button><button class="button button-small button-danger" data-animal-action="delete" data-id="${escapeHtml(record.record_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
 function collectAnimalFormData(){
@@ -693,6 +693,17 @@ async function handleAnimalAction(action,id){
   try{
     const record=await getAnimalRecord(id);
     if(!record||record.deleted_at)return;
+    if(action==='copy-note'){
+      const labels={animal_group:'动物类群',subject:'调查对象',total_count:'个体总数',male_count:'雄性数量',female_count:'雌性数量',juvenile_count:'幼体数量',adult_count:'成体数量',subadult_count:'亚成体数量',tadpole_count:'蝌蚪数量',egg_count:'卵数量',perpendicular_distance_m:'截距（m）',local_habitat:'局部生境',behavior_type:'行为类型',evidence_type:'证据类型',remark:'备注'};
+      const lines=Object.entries(labels).filter(([key])=>{
+        const value=record[key];
+        return Array.isArray(value)?value.length>0:value!==null&&value!==undefined&&String(value).trim()!=='';
+      }).map(([key,label])=>label+'：'+(Array.isArray(record[key])?record[key].join('、'):record[key]));
+      if(!lines.length){setStatus('当前事件没有已填写的字段可复制。',true);return;}
+      try{await navigator.clipboard.writeText(lines.join('；'));setStatus('已复制已填写字段，可粘贴到两步路备注。');}
+      catch(error){setStatus('复制失败，请检查浏览器剪贴板权限。',true);}
+      return;
+    }
     if(action==='edit'){openAnimalDialog('edit',record);return;}
     if(action==='delete'){
       if(!window.confirm(`确定删除事件记录“${record.event_id}”吗？事件编号将永久保留，不会重新使用。`))return;
@@ -1117,6 +1128,12 @@ elements.projects.addEventListener('click', event => {
 elements.form.addEventListener('submit', saveProject);
 $('closeProjectDialog').addEventListener('click', closeProjectDialog);
 $('cancelProjectDialog').addEventListener('click', closeProjectDialog);
+
+document.querySelectorAll('.nav-item[data-page]').forEach(button=>button.addEventListener('click',()=>{
+  navigateToPage(button.dataset.page);
+  renderScopedPages();
+}));
+$('systemManagementButton').addEventListener('click',()=>navigateToPage('system'));
 
 loadDashboard();
 refreshBackupInfo().catch(error => console.error('读取自动备份信息失败：', error));
