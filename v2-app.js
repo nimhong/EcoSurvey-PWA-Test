@@ -265,7 +265,7 @@ function renderProjects(projects) {
         ${project.remark ? `<div class="record-remark">${escapeHtml(project.remark)}</div>` : ''}
       </div>
       <div class="record-actions">
-        <button class="button button-small button-secondary" type="button" data-action="view" data-id="${escapeHtml(project.project_id)}">查看</button>
+        <button class="button button-small button-secondary" type="button" data-action="open-tasks" data-id="${escapeHtml(project.project_id)}">进入任务</button><button class="button button-small button-secondary" type="button" data-action="view" data-id="${escapeHtml(project.project_id)}">查看</button>
         <button class="button button-small button-secondary" type="button" data-action="edit" data-id="${escapeHtml(project.project_id)}">编辑</button>
         <button class="button button-small button-danger" type="button" data-action="delete" data-id="${escapeHtml(project.project_id)}">删除</button>
       </div>
@@ -280,7 +280,7 @@ function renderTasks(tasks, projects) {
   elements.tasks.innerHTML = tasks.map(task => {
     const project = task.project_id ? byId.get(task.project_id) : null;
     const subtitle = [project ? `项目：${project.project_name}` : '独立任务', task.planned_start_date ? `开始：${task.planned_start_date}` : '', task.planned_end_date ? `结束：${task.planned_end_date}` : ''].filter(Boolean).join(' · ');
-    return `<article class="record-card task-card"><div class="record-main"><div class="record-title">${escapeHtml(task.task_name)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div>${task.remark ? `<div class="record-remark">${escapeHtml(task.remark)}</div>` : ''}</div><div class="record-actions"><span class="record-tag">${escapeHtml(task.status || '未开始')}</span><button class="button button-small button-secondary" data-task-action="view" data-id="${escapeHtml(task.task_id)}" type="button">查看</button><button class="button button-small button-secondary" data-task-action="edit" data-id="${escapeHtml(task.task_id)}" type="button">编辑</button><button class="button button-small button-danger" data-task-action="delete" data-id="${escapeHtml(task.task_id)}" type="button">删除</button></div></article>`;
+    return `<article class="record-card task-card"><div class="record-main"><div class="record-title">${escapeHtml(task.task_name)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div>${task.remark ? `<div class="record-remark">${escapeHtml(task.remark)}</div>` : ''}</div><div class="record-actions"><span class="record-tag">${escapeHtml(task.status || '未开始')}</span><button class="button button-small button-secondary" data-task-action="open-transects" data-id="${escapeHtml(task.task_id)}" type="button">进入样线</button><button class="button button-small button-secondary" data-task-action="view" data-id="${escapeHtml(task.task_id)}" type="button">查看</button><button class="button button-small button-secondary" data-task-action="edit" data-id="${escapeHtml(task.task_id)}" type="button">编辑</button><button class="button button-small button-danger" data-task-action="delete" data-id="${escapeHtml(task.task_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
 function splitPeople(value) { return String(value || '').split(/\r?\n/).map(v => v.trim()).filter(Boolean); }
@@ -311,6 +311,7 @@ async function handleTaskAction(action,id){
   try {
     const task=await getTask(id);
     if(!task || task.deleted_at){await loadDashboard('任务已不存在，列表已刷新。');return;}
+    if(action==='open-transects'){setNavigationContext('task',id);navigateToPage('transects');renderScopedPages();return;}
     if(action==='view'||action==='edit'){openTaskDialog(action,task,await listProjects());return;}
     if(action==='delete'){
       if(!window.confirm(`确定删除任务“${task.task_name}”吗？\n\n任务删除会级联软删除其下属样线、调查场次、动物记录和草稿。`))return;
@@ -373,13 +374,18 @@ async function handleTransectAction(action,id) {
     if(action==='view'||action==='edit'){openTransectDialog(action,transect,await listTasks());return;}
     if(action==='enter'){
       const sessions=await listSessions({transect_record_id:id});
-      if(sessions.length){
-        const latest=[...sessions].sort((a,b)=>String(b.survey_date||'').localeCompare(String(a.survey_date||''))||String(b.updated_at||'').localeCompare(String(a.updated_at||'')))[0];
-        openSessionDialog('view',latest,transect);
-      } else {
+      setNavigationContext('transect',id);
+      if(sessions.length===0){
         const created=await createSession({transect_record_id:id});
-        await loadDashboard('已为该样线创建默认调查场次。');
+        setNavigationContext('session',created.session_id);
+        await loadDashboard('已创建首次调查场次，正在进入调查。');
         openSessionDialog('edit',created,transect);
+      }else if(sessions.length===1){
+        setNavigationContext('session',sessions[0].session_id);
+        openSessionDialog('view',sessions[0],transect);
+      }else{
+        navigateToPage('sessions');
+        await loadDashboard('请选择本次要进入的调查场次。');
       }
       return;
     }
@@ -701,6 +707,7 @@ async function handleSessionAction(action,id){
   try{
     const session=await getSession(id);if(!session||session.deleted_at){await loadDashboard('场次已不存在，列表已刷新。');return;}
     const transect=await getTransect(session.transect_record_id);
+    if(action==='enter'){setNavigationContext('session',id);openSessionDialog('edit',session,transect);return;}
     if(action==='view'||action==='edit'){openSessionDialog(action,session,transect);return;}
     if(action==='delete'){
       if(!window.confirm(`确定删除场次“${session.session_number}”（${session.survey_date}）吗？该场次下的动物记录和草稿也会被软删除。`))return;
@@ -718,12 +725,12 @@ function renderTransects(transects,taskById){
   }).join('');
 }
 function renderSessions(sessions,transectById){
-  if(!sessions.length){elements.sessions.innerHTML=emptyState('暂无调查场次。进入样线后可创建默认场次，或选择再次调查。');return;}
+  if(!sessions.length){elements.sessions.innerHTML=emptyState('当前样线暂无调查场次。请返回样线管理，点击“进入调查”开始首次调查。');return;}
   elements.sessions.innerHTML=sessions.map(s=>{
     const t=transectById.get(s.transect_record_id);
     const primaryTitle = `${s.survey_date} · ${t?.transect_code || '样线不可用'}`;
     const subtitle = [`调查场次：${s.session_number || '未编号'}`,s.observers?.length?`调查人员：${s.observers.join('、')}`:'' ].filter(Boolean).join(' · ');
-    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml(primaryTitle)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div></div><div class="record-actions"><span class="record-tag">${escapeHtml(s.weather||'未记录天气')}</span><button class="button button-small button-secondary" data-session-action="view" data-id="${escapeHtml(s.session_id)}" type="button">查看</button><button class="button button-small button-secondary" data-session-action="edit" data-id="${escapeHtml(s.session_id)}" type="button">编辑</button><button class="button button-small button-danger" data-session-action="delete" data-id="${escapeHtml(s.session_id)}" type="button">删除</button></div></article>`;
+    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml(primaryTitle)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div></div><div class="record-actions"><span class="record-tag">${escapeHtml(s.weather||'未记录天气')}</span><button class="button button-small button-secondary" data-session-action="enter" data-id="${escapeHtml(s.session_id)}" type="button">进入调查</button><button class="button button-small button-secondary" data-session-action="view" data-id="${escapeHtml(s.session_id)}" type="button">查看</button><button class="button button-small button-secondary" data-session-action="edit" data-id="${escapeHtml(s.session_id)}" type="button">编辑</button><button class="button button-small button-danger" data-session-action="delete" data-id="${escapeHtml(s.session_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
 
@@ -980,6 +987,8 @@ async function handleProjectAction(action, projectId) {
       await loadDashboard('项目已不存在，列表已刷新。');
       return;
     }
+
+    if (action === 'open-tasks') { setNavigationContext('project', projectId); navigateToPage('tasks'); renderScopedPages(); return; }
 
     if (action === 'view') {
       openProjectDialog('view', project);
