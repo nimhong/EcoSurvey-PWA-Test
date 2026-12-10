@@ -74,6 +74,21 @@
       <div id="integritySummary" aria-live="polite"><div class="empty-state">尚未执行检查。</div></div>
       <div id="integrityResults" class="integrity-results"></div>
     </section>
+    <section class="data-section backup-section">
+      <div class="section-heading">
+        <div><p class="eyebrow">07 · BACKUP & RESTORE</p><h2>数据备份与恢复</h2></div>
+        <div class="section-actions">
+          <button id="backupExportButton" class="button button-primary" type="button">导出完整备份</button>
+          <button id="backupImportButton" class="button button-secondary" type="button">导入备份文件</button>
+          <input id="backupFileInput" type="file" accept=".json,application/json" hidden>
+        </div>
+      </div>
+      <p class="field-config-hint">备份包含项目、任务、样线、调查场次、动物事件、草稿、设置、计数器及编号保留记录。导入采用全量替换，导入前会自动保存当前完整数据。</p>
+      <div class="backup-restore-row">
+        <div><strong>导入前自动备份</strong><p id="backupInfo" class="field-config-hint">正在读取自动备份信息……</p></div>
+        <button id="backupRestoreButton" class="button button-secondary" type="button" disabled>恢复最近自动备份</button>
+      </div>
+    </section>
     <footer class="page-footer">
       <span>EcoSurvey V2</span>
       <span id="lastUpdated">尚未读取</span>
