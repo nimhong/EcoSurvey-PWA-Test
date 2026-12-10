@@ -19,6 +19,7 @@ import {
   listAnimalRecords, updateAnimalRecord, softDeleteAnimalRecord, restoreAnimalRecord
 } from './animal-service.js';
 import { createDraft, getDraft, listDrafts, updateDraft, softDeleteDraft } from './draft-service.js';
+import { checkDataIntegrity } from './integrity-service.js';
 
 
 const FIELD_CATALOG = Object.freeze({
@@ -92,6 +93,9 @@ const $ = id => document.getElementById(id);
 
 const elements = {
   refresh: $('refreshButton'),
+  integrityButton: $('integrityCheckButton'),
+  integritySummary: $('integritySummary'),
+  integrityResults: $('integrityResults'),
   status: $('statusMessage'),
   lastUpdated: $('lastUpdated'),
   projects: $('projectsList'),
@@ -709,6 +713,52 @@ async function handleTrashAction(action,id){
   }
 }
 
+
+function renderIntegrityResult(result) {
+  const counts = result.record_counts;
+  const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
+  elements.integritySummary.innerHTML = `
+    <div class="integrity-stats">
+      <span>检查记录：<strong>${total}</strong></span>
+      <span>发现异常：<strong class="${result.issue_count ? 'integrity-error-count' : 'integrity-ok-count'}">${result.issue_count}</strong></span>
+    </div>
+    <p class="integrity-timestamp">检查时间：${escapeHtml(new Date(result.checked_at).toLocaleString('zh-CN', {hour12:false}))}</p>
+    <div class="integrity-counts">${[
+      ['项目',counts.projects],['任务',counts.tasks],['样线',counts.transects],
+      ['调查场次',counts.sessions],['动物事件',counts.animal_records],['草稿',counts.drafts]
+    ].map(([name,count])=>`<span>${name}：${count}</span>`).join('')}</div>`;
+  if (!result.issues.length) {
+    elements.integrityResults.innerHTML = '<div class="empty-state integrity-clean">未发现父子关联异常。</div>';
+    return;
+  }
+  elements.integrityResults.innerHTML = result.issues.map(issue => `
+    <article class="integrity-issue">
+      <div class="integrity-issue-heading">
+        <strong>${escapeHtml(issue.entity_type)} · ${escapeHtml(issue.record_id || '缺少记录编号')}</strong>
+        <span class="record-tag">${issue.deleted ? '回收站记录' : '有效记录'}</span>
+      </div>
+      <p>${escapeHtml(issue.message)}</p>
+      <small>异常代码：${escapeHtml(issue.code)} · 关联对象：${escapeHtml(issue.related_type)} · 关联编号：${escapeHtml(issue.related_id || '未填写')}</small>
+    </article>`).join('');
+}
+
+async function runIntegrityCheck() {
+  elements.integrityButton.disabled = true;
+  elements.integritySummary.innerHTML = '<p class="field-config-hint">正在读取数据库并检查关联……</p>';
+  elements.integrityResults.innerHTML = '';
+  try {
+    const result = await checkDataIntegrity();
+    renderIntegrityResult(result);
+    setStatus(result.issue_count ? `完整性检查完成，发现 ${result.issue_count} 项异常；未修改任何数据。` : '完整性检查完成，未发现异常；未修改任何数据。');
+  } catch (error) {
+    console.error('数据完整性检查失败：', error);
+    elements.integritySummary.innerHTML = '<p class="form-error">检查失败，请查看控制台错误信息。</p>';
+    setStatus(`完整性检查失败：${error?.message || '未知错误'}`, true);
+  } finally {
+    elements.integrityButton.disabled = false;
+  }
+}
+
 function setStatus(message, isError = false) {
   elements.status.textContent = message;
   elements.status.classList.toggle('error', isError);
@@ -862,6 +912,7 @@ async function saveProject(event) {
 }
 
 elements.refresh.addEventListener('click', () => loadDashboard());
+elements.integrityButton.addEventListener('click', runIntegrityCheck);
 elements.addProject.addEventListener('click', () => openProjectDialog('create'));
 elements.addTask.addEventListener('click', async () => openTaskDialog('create', null, await listProjects()));
 elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',null,await listTasks()));
