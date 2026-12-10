@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v15-note-newline-fix';
+const CACHE_NAME = 'ecosurvey-pwa-v16-field-choice-chips';
 const APP_SHELL = [
   './',
   './index.html',
