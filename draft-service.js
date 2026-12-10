@@ -4,7 +4,7 @@
  * 草稿只保存尚未完成的表单数据，不分配正式事件编号。
  * 每条草稿必须关联一个有效调查场次；删除场次时由场次服务级联软删除。
  */
-import { STORE_NAMES, runTransaction, getRecord, getAllRecords, requestToPromise } from './db.js';
+import { STORE_NAMES, runTransaction, getRecord, getAllRecords } from './db.js';
 
 function nowIso() {
   return new Date().toISOString();
