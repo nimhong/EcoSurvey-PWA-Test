@@ -18,6 +18,7 @@ import {
   ANIMAL_GROUPS, createAnimalRecord, getAnimalRecord,
   listAnimalRecords, updateAnimalRecord, softDeleteAnimalRecord, restoreAnimalRecord
 } from './animal-service.js';
+import { createDraft, getDraft, listDrafts, updateDraft, softDeleteDraft } from './draft-service.js';
 
 
 const FIELD_CATALOG = Object.freeze({
@@ -116,11 +117,11 @@ const elements = {
   sessionRemark: $('sessionRemark'), sessionFormError: $('sessionFormError'),
   saveSession: $('saveSessionButton'),
   sessionFieldConfigSnapshot: $('sessionFieldConfigSnapshot'),
-  sessionAnimalRecords: $('sessionAnimalRecords'),
+  sessionAnimalRecords: $('sessionAnimalRecords'), sessionDrafts: $('sessionDrafts'),
   animalDialog: $('animalDialog'), animalForm: $('animalForm'),
   animalDialogTitle: $('animalDialogTitle'), animalFormFields: $('animalFormFields'),
   animalFormError: $('animalFormError'), saveAnimal: $('saveAnimalButton'),
-  animalRecordId: $('animalRecordId'),
+  animalRecordId: $('animalRecordId'), saveDraft: $('saveDraftButton'),
   taskDialog: $('taskDialog'), taskForm: $('taskForm'), taskDialogTitle: $('taskDialogTitle'),
   taskId: $('taskId'), taskName: $('taskName'), taskProject: $('taskProject'),
   taskStatus: $('taskStatus'), taskStartDate: $('taskStartDate'), taskEndDate: $('taskEndDate'),
@@ -148,6 +149,7 @@ let sessionDialogMode = 'create';
 let animalDialogMode = 'create';
 let activeAnimalSession = null;
 let activeAnimalConfig = null;
+let activeAnimalDraft = null;
 
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
@@ -400,8 +402,13 @@ function openSessionDialog(mode,session,transect){
     if (addAnimalButton) addAnimalButton.hidden = true;
   } else {
     if (addAnimalButton) addAnimalButton.hidden = false;
-    if (activeAnimalSession) loadSessionAnimalRecords(activeAnimalSession);
-    else elements.sessionAnimalRecords.innerHTML = emptyState('本场次暂无动物事件记录。');
+    if (activeAnimalSession) {
+      loadSessionAnimalRecords(activeAnimalSession);
+      loadSessionDrafts(activeAnimalSession);
+    } else {
+      elements.sessionAnimalRecords.innerHTML = emptyState('本场次暂无动物事件记录。');
+      elements.sessionDrafts.innerHTML = emptyState('本场次暂无草稿。');
+    }
   }
   const ro=mode==='view';elements.sessionDialogTitle.textContent=mode==='create'?'再次调查 · 新建场次':mode==='edit'?'编辑调查场次':`场次详情 · ${session?.session_number||''}`;
   elements.saveSession.hidden=ro;elements.saveSession.textContent=mode==='edit'?'保存修改':'创建场次';
@@ -482,14 +489,17 @@ function renderAnimalFormFields(config,record=null){
     return `<label for="animal_${key}">${label}</label><input id="animal_${key}" data-animal-field="${key}" type="${inputType}" ${inputType==='number'?min:''} ${inputType==='number'?`step="${step}"`:''} value="${escapeHtml(value??'')}" ${required?'required':''}>`;
   }).join('');
 }
-function openAnimalDialog(mode,record=null){
+function openAnimalDialog(mode,record=null,draft=null){
   animalDialogMode=mode;
+  activeAnimalDraft=draft;
   elements.animalForm.reset();
   elements.animalFormError.textContent='';
-  elements.animalRecordId.value=record?.record_id||'';
-  elements.animalDialogTitle.textContent=mode==='edit'?'编辑动物事件':'新增动物事件';
-  renderAnimalFormFields(activeAnimalConfig,record);
-  elements.saveAnimal.textContent=mode==='edit'?'保存修改':'保存记录';
+  elements.animalRecordId.value=record?.record_id||draft?.draft_id||'';
+  const formRecord=draft?draft.form_data:record;
+  elements.animalDialogTitle.textContent=mode==='edit'?'编辑动物事件':mode==='draft'?'继续填写草稿':'新增动物事件';
+  renderAnimalFormFields(activeAnimalConfig,formRecord);
+  elements.saveAnimal.textContent=mode==='edit'?'保存修改':mode==='draft'?'正式保存事件':'保存记录';
+  elements.saveDraft.hidden=mode==='edit';
   elements.animalDialog.showModal();
 }
 async function loadSessionAnimalRecords(sessionId){
@@ -506,20 +516,47 @@ async function loadSessionAnimalRecords(sessionId){
     return `<article class="record-card animal-record-card"><div class="record-main"><div class="record-title">${escapeHtml(record.event_id||'未分配编号')}</div><div class="record-subtitle">${escapeHtml(subtitle||'未填写对象信息')}</div>${record.remark?`<div class="record-remark">${escapeHtml(record.remark)}</div>`:''}</div><div class="record-actions"><button class="button button-small button-secondary" data-animal-action="edit" data-id="${escapeHtml(record.record_id)}" type="button">编辑</button><button class="button button-small button-danger" data-animal-action="delete" data-id="${escapeHtml(record.record_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
-async function saveAnimal(event){
-  event.preventDefault();
-  elements.saveAnimal.disabled=true;
-  elements.animalFormError.textContent='';
-  const data={session_id:activeAnimalSession};
+function collectAnimalFormData(){
+  const data={...(activeAnimalDraft?.form_data||{}),session_id:activeAnimalSession};
   for(const key of Object.keys(ANIMAL_FIELD_META)){
     const meta=ANIMAL_FIELD_META[key];
     if(meta.type==='checks'){
-      data[key]=[...elements.animalFormFields.querySelectorAll(`input[data-animal-field="${key}"]:checked`)].map(input=>input.value);
+      const inputs=elements.animalFormFields.querySelectorAll(`input[data-animal-field="${key}"]`);
+      if(inputs.length || !Object.prototype.hasOwnProperty.call(data,key)){
+        data[key]=[...elements.animalFormFields.querySelectorAll(`input[data-animal-field="${key}"]:checked`)].map(input=>input.value);
+      }
     }else{
       const input=elements.animalFormFields.querySelector(`[data-animal-field="${key}"]`);
       if(input)data[key]=input.value;
     }
   }
+  return data;
+}
+
+async function saveDraft(){
+  elements.saveDraft.disabled=true;
+  elements.animalFormError.textContent='';
+  try{
+    const data=collectAnimalFormData();
+    const saved=activeAnimalDraft
+      ? await updateDraft(activeAnimalDraft.draft_id,{form_data:data})
+      : await createDraft({session_id:activeAnimalSession,form_data:data});
+    if(!saved)throw new Error('草稿不存在或已删除，无法保存。');
+    if(elements.animalDialog.open)elements.animalDialog.close();
+    activeAnimalDraft=null;
+    await loadSessionDrafts(activeAnimalSession);
+    setStatus('草稿已暂存，尚未生成事件编号。');
+  }catch(error){
+    console.error('草稿暂存失败：',error);
+    elements.animalFormError.textContent=error?.message||'草稿暂存失败，请重试。';
+  }finally{elements.saveDraft.disabled=false;}
+}
+
+async function saveAnimal(event){
+  event.preventDefault();
+  elements.saveAnimal.disabled=true;
+  elements.animalFormError.textContent='';
+  const data=collectAnimalFormData();
   for(const [key,meta] of Object.entries(ANIMAL_FIELD_META)){
     if(!animalFieldConfig(activeAnimalConfig,key).required || meta.type!=='checks')continue;
     if(!data[key]?.length){
@@ -534,15 +571,51 @@ async function saveAnimal(event){
       if(!updated)throw new Error('动物记录不存在或已删除，无法修改。');
     }else{
       await createAnimalRecord(data);
+      if(animalDialogMode==='draft'){
+        const removed=await softDeleteDraft(elements.animalRecordId.value);
+        if(!removed)throw new Error('事件已保存，但草稿状态更新失败。请刷新后核对记录，避免重复提交。');
+      }
     }
     if(elements.animalDialog.open)elements.animalDialog.close();
+    activeAnimalDraft=null;
     await loadSessionAnimalRecords(activeAnimalSession);
-    await loadDashboard('动物事件记录已保存。');
+    await loadSessionDrafts(activeAnimalSession);
+    await loadDashboard(animalDialogMode==='draft'?'草稿已正式保存为动物事件。':'动物事件记录已保存。');
   }catch(error){
     console.error('动物事件保存失败：',error);
     elements.animalFormError.textContent=error?.message||'保存失败，请检查填写内容。';
   }finally{elements.saveAnimal.disabled=false;}
 }
+async function loadSessionDrafts(sessionId){
+  const drafts=await listDrafts({session_id:sessionId});
+  if(!elements.sessionDrafts)return;
+  if(!drafts.length){elements.sessionDrafts.innerHTML=emptyState('本场次暂无草稿。');return;}
+  elements.sessionDrafts.innerHTML=drafts.map(draft=>{
+    const data=draft.form_data||{};
+    const summary=[data.animal_group,data.subject].filter(Boolean).join(' · ')||'尚未填写调查对象';
+    const updated=draft.updated_at?new Date(draft.updated_at).toLocaleString('zh-CN',{hour12:false}):'';
+    return `<article class="record-card animal-record-card draft-record-card"><div class="record-main"><div class="record-title">未完成草稿</div><div class="record-subtitle">${escapeHtml(summary)}</div><div class="record-subtitle">最近暂存：${escapeHtml(updated)}</div></div><div class="record-actions"><button class="button button-small button-secondary" data-draft-action="edit" data-id="${escapeHtml(draft.draft_id)}" type="button">继续填写</button><button class="button button-small button-danger" data-draft-action="delete" data-id="${escapeHtml(draft.draft_id)}" type="button">删除草稿</button></div></article>`;
+  }).join('');
+}
+
+async function handleDraftAction(action,id){
+  try{
+    const draft=await getDraft(id);
+    if(!draft){await loadSessionDrafts(activeAnimalSession);return;}
+    if(action==='edit'){openAnimalDialog('draft',null,draft);return;}
+    if(action==='delete'){
+      if(!window.confirm('确定删除这份草稿吗？草稿删除后不会生成动物事件，也不会占用事件编号。'))return;
+      const removed=await softDeleteDraft(id);
+      if(!removed)throw new Error('草稿不存在或已删除。');
+      await loadSessionDrafts(activeAnimalSession);
+      setStatus('草稿已删除。');
+    }
+  }catch(error){
+    console.error('草稿操作失败：',error);
+    setStatus(`草稿操作失败：${error?.message||'未知错误'}`,true);
+  }
+}
+
 async function handleAnimalAction(action,id){
   try{
     const record=await getAnimalRecord(id);
@@ -800,10 +873,13 @@ $('trashBin').addEventListener('click',event=>{
 elements.transectForm.addEventListener('submit',saveTransect);
 elements.sessionForm.addEventListener('submit',saveSession);
 elements.animalForm.addEventListener('submit',saveAnimal);
+elements.saveDraft.addEventListener('click',saveDraft);
 // 新增按钮位于记录列表容器的同级标题区，因此事件委托绑定到整个场次动物记录面板。
 elements.sessionAnimalRecords.parentElement.addEventListener('click',event=>{
   const add=event.target.closest('[data-action="add-animal-record"]');
   if(add){openAnimalDialog('create');return;}
+  const draftButton=event.target.closest('button[data-draft-action][data-id]');
+  if(draftButton){handleDraftAction(draftButton.dataset.draftAction,draftButton.dataset.id);return;}
   const button=event.target.closest('button[data-animal-action][data-id]');
   if(button)handleAnimalAction(button.dataset.animalAction,button.dataset.id);
 });
