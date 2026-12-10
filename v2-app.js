@@ -477,13 +477,20 @@ function renderSessionFieldConfigSnapshot(config) {
     root.innerHTML = '<p class="field-config-empty">字段配置读取异常，请刷新页面后重试。</p>';
   }
 }
+function renderChoiceChips(host,options,selected=[],name='choice'){
+  if(!host)return;
+  const chosen=new Set(selected);
+  host.innerHTML=options.map(option=>`<label class="choice-chip"><input type="checkbox" name="${name}" value="${escapeHtml(option)}" ${chosen.has(option)?'checked':''}><span>${escapeHtml(option)}</span></label>`).join('');
+}
 function openSessionDialog(mode,session,transect){
   sessionDialogMode=mode;elements.sessionForm.reset();elements.sessionFormError.textContent='';
   elements.sessionId.value=session?.session_id||'';elements.sessionTransectId.value=transect.transect_record_id;
   elements.sessionDate.value=session?.survey_date||getBeijingDate();
   elements.sessionObservers.value=(session?.observers||[]).join('\n');
   elements.sessionIdentifiers.value=(session?.identifiers||[]).join('\n');
-  elements.sessionRecorder.value=session?.recorder||'';elements.sessionWeather.value=session?.weather||'';
+  elements.sessionRecorder.value=session?.recorder||'';
+  renderChoiceChips(elements.sessionWeatherChoices,WEATHER_OPTIONS,Array.isArray(session?.weather)?session.weather:String(session?.weather||'').split(/[、,，]/).map(v=>v.trim()).filter(Boolean),'session-weather');
+  renderChoiceChips(elements.sessionMainHabitatChoices,HABITAT_OPTIONS,Array.isArray(session?.main_habitat)?session.main_habitat:[],'session-main-habitat');
   elements.sessionRemark.value=session?.remark||'';
   renderSessionFieldConfigSnapshot(session?.field_config_snapshot ?? transect?.field_config ?? null);
   // 新建场次尚无 session_id，必须清空上一次场次的动物记录，防止旧记录残留在新场次窗口。
@@ -515,7 +522,7 @@ async function saveSession(event){
   elements.saveSession.disabled=true;elements.sessionFormError.textContent='';
   const data={transect_record_id:elements.sessionTransectId.value,survey_date:elements.sessionDate.value,
     observers:splitPeople(elements.sessionObservers.value),identifiers:splitPeople(elements.sessionIdentifiers.value),
-    recorder:elements.sessionRecorder.value,weather:elements.sessionWeather.value,remark:elements.sessionRemark.value};
+    recorder:elements.sessionRecorder.value,weather:[...elements.sessionWeatherChoices.querySelectorAll('input:checked')].map(input=>input.value).join('、'),main_habitat:[...elements.sessionMainHabitatChoices.querySelectorAll('input:checked')].map(input=>input.value),remark:elements.sessionRemark.value};
   try{
     let savedSession;
     if(sessionDialogMode==='edit'){savedSession=await updateSession(elements.sessionId.value,data);if(!savedSession)throw Error('场次不存在或已删除，无法修改。');}
@@ -529,6 +536,8 @@ async function saveSession(event){
   finally{elements.saveSession.disabled=false;}
 }
 
+const HABITAT_OPTIONS = ['针叶林','针阔混交林','落叶阔叶林','常绿阔叶林','灌丛','草地','草坡','农田','果园','河流','湖泊','湿地/沼泽','裸地','裸岩','居民区','其他'];
+const WEATHER_OPTIONS = ['晴','多云','阴','小雨','中雨','大雨','雷雨','雪','雾'];
 const BEHAVIOR_OPTIONS = ['晒背','运动','交配','争斗','觅食','休息'];
 const EVIDENCE_OPTIONS = ['目击','粪便','声音','痕迹','遗留物'];
 const ANIMAL_FIELD_META = {
@@ -543,7 +552,7 @@ const ANIMAL_FIELD_META = {
   tadpole_count:{label:'蝌蚪数量',type:'number'},
   egg_count:{label:'卵数量',type:'number'},
   perpendicular_distance_m:{label:'截距（m）',type:'distance'},
-  local_habitat:{label:'局部生境',type:'text'},
+  local_habitat:{label:'局部生境',type:'select',options:HABITAT_OPTIONS},
   behavior_type:{label:'行为类型',type:'checks',options:BEHAVIOR_OPTIONS},
   evidence_type:{label:'证据类型',type:'checks',options:EVIDENCE_OPTIONS},
   remark:{label:'备注',type:'textarea'}
@@ -565,11 +574,13 @@ function renderAnimalFormFields(config,record=null){
     const required=setting.required===true && !locked;
     const label=meta.label+(required?' <span>*</span>':'')+(locked?'（历史字段，只读）':'');
     if(meta.type==='select'){
-      return `<label for="animal_${key}">${label}</label><select id="animal_${key}" data-animal-field="${key}" ${required?'required':''} ${locked?'disabled':''}><option value="">请选择</option>${ANIMAL_GROUPS.map(v=>`<option value="${escapeHtml(v)}" ${value===v?'selected':''}>${escapeHtml(v)}</option>`).join('')}</select>`;
+      const options=meta.options||ANIMAL_GROUPS;
+      const legacyOption=value&&!options.includes(value)?`<option value="${escapeHtml(value)}" selected>${escapeHtml(value)}（历史值）</option>`:'';
+      return `<label for="animal_${key}">${label}</label><select id="animal_${key}" data-animal-field="${key}" ${required?'required':''} ${locked?'disabled':''}><option value="">请选择</option>${legacyOption}${options.map(v=>`<option value="${escapeHtml(v)}" ${value===v?'selected':''}>${escapeHtml(v)}</option>`).join('')}</select>`;
     }
     if(meta.type==='checks'){
       const selected=Array.isArray(value)?value:[];
-      return `<fieldset class="animal-choice-group"><legend>${label}</legend><div class="animal-choice-list">${meta.options.map(option=>`<label><input type="checkbox" data-animal-field="${key}" value="${escapeHtml(option)}" ${selected.includes(option)?'checked':''} ${locked?'disabled':''}><span>${escapeHtml(option)}</span></label>`).join('')}</div></fieldset>`;
+      return `<fieldset class="animal-choice-group"><legend>${label}</legend><div class="animal-choice-list choice-chips">${meta.options.map(option=>`<label><input type="checkbox" data-animal-field="${key}" value="${escapeHtml(option)}" ${selected.includes(option)?'checked':''} ${locked?'disabled':''}><span>${escapeHtml(option)}</span></label>`).join('')}</div></fieldset>`;
     }
     if(locked){
       const display=meta.type==='textarea'?String(value):String(value);
