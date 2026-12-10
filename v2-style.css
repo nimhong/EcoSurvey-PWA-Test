@@ -197,3 +197,8 @@ button:focus-visible{outline:3px solid #84b7b8;outline-offset:2px}
  .project-dialog input,.project-dialog textarea,.project-dialog select{font-size:16px;min-height:46px}
 }
 @media(min-width:621px){.primary-nav{max-width:620px}.app-shell{padding-bottom:36px}}
+
+.context-picker{display:flex;align-items:center;gap:10px;padding:8px 10px;border:1px solid #dce7e8;border-radius:10px;background:#fff;color:#60777d;font-size:12px}
+.context-picker span{flex:0 0 auto;font-weight:700}
+.context-picker select{flex:1;min-width:0;min-height:40px;padding:7px 10px;border:1px solid #d7e2e4;border-radius:8px;background:#fff;color:#29464b;font:inherit;font-size:14px}
+@media(max-width:620px){.context-picker{align-items:stretch;flex-direction:column;gap:5px}.context-picker select{min-height:44px;font-size:16px}}
