@@ -164,6 +164,8 @@
       <section class="session-animal-panel">
         <div class="session-animal-heading"><h3>动物事件记录</h3><button class="button button-primary button-small" data-action="add-animal-record" type="button">新增记录</button></div>
         <div id="sessionAnimalRecords" class="record-list"></div>
+        <div class="session-draft-heading"><h3>未完成草稿</h3><span class="section-meta">暂存内容不分配事件编号</span></div>
+        <div id="sessionDrafts" class="record-list"></div>
       </section>
       <p id="sessionFormError" class="form-error" role="alert"></p>
       <div class="dialog-actions"><button id="cancelSessionDialog" class="button button-secondary" type="button">取消</button><button id="saveSessionButton" class="button button-primary" type="submit">保存场次</button></div>
@@ -175,7 +177,7 @@
       <input id="animalRecordId" type="hidden">
       <div id="animalFormFields" class="animal-form-fields"></div>
       <p id="animalFormError" class="form-error" role="alert"></p>
-      <div class="dialog-actions"><button id="cancelAnimalDialog" class="button button-secondary" type="button">取消</button><button id="saveAnimalButton" class="button button-primary" type="submit">保存记录</button></div>
+      <div class="dialog-actions"><button id="cancelAnimalDialog" class="button button-secondary" type="button">取消</button><button id="saveDraftButton" class="button button-secondary" type="button">暂存草稿</button><button id="saveAnimalButton" class="button button-primary" type="submit">保存记录</button></div>
     </form>
   </dialog>
   <script type="module" src="./v2-app.js"></script>
