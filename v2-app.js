@@ -165,7 +165,7 @@ const NAV_STORAGE_KEY = 'ecosurvey-v2-navigation';
 const navState = (() => {
   try {
     const saved = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) || '{}');
-    return { page: ['projects','tasks','transects','sessions','system'].includes(saved.page) ? saved.page : 'projects', projectId: saved.projectId || '', taskId: saved.taskId || '', transectId: saved.transectId || '', sessionId: saved.sessionId || '' };
+    return { page: ['projects','tasks','transects','sessions','events','system'].includes(saved.page) ? saved.page : 'projects', projectId: saved.projectId || '', taskId: saved.taskId || '', transectId: saved.transectId || '', sessionId: saved.sessionId || '' };
   } catch { return { page:'projects', projectId:'', taskId:'', transectId:'', sessionId:'' }; }
 })();
 let dashboardData = { projects:[], tasks:[], transects:[], sessions:[], deletedSessions:[], allAnimalRecords:[] };
@@ -202,7 +202,8 @@ function renderPageContext() {
   const config={
     tasks:{label:'当前项目',value:navState.projectId,items:dashboardData.projects.map(x=>[x.project_id,x.project_name]),placeholder:'选择项目',level:'project'},
     transects:{label:'当前任务',value:navState.taskId,items:dashboardData.tasks.filter(x=>!navState.projectId||x.project_id===navState.projectId).map(x=>[x.task_id,x.task_name]),placeholder:'选择任务',level:'task'},
-    sessions:{label:'当前样线',value:navState.transectId,items:dashboardData.transects.filter(x=>!navState.taskId||x.task_id===navState.taskId).map(x=>[x.transect_record_id,[x.transect_code,x.transect_name].filter(Boolean).join(' · ')]),placeholder:'选择样线',level:'transect'}
+    sessions:{label:'当前样线',value:navState.transectId,items:dashboardData.transects.filter(x=>!navState.taskId||x.task_id===navState.taskId).map(x=>[x.transect_record_id,[x.transect_code,x.transect_name].filter(Boolean).join(' · ')]),placeholder:'选择样线',level:'transect'},
+     events:{label:'当前场次',value:navState.sessionId,items:dashboardData.sessions.filter(x=>!navState.transectId||x.transect_record_id===navState.transectId).map(x=>[x.session_id,`${x.survey_date} · ${x.session_number||'未编号'}`]),placeholder:'选择调查场次',level:'session'}
   }[navState.page];
   if(!config){host.innerHTML='';return;}
   host.innerHTML='<label class="context-picker"><span>'+config.label+'</span><select id="pageContextSelect"><option value="">'+config.placeholder+'</option>'+config.items.map(([id,label])=>'<option value="'+escapeHtml(id)+'" '+(id===config.value?'selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select></label>';
@@ -232,6 +233,7 @@ function renderScopedPages() {
   renderTransects(transects,taskById);
   renderSessions(sessions,transectById);
   renderPageContext();
+  if(navState.page==='events') renderEventsPage();
 }
 
 
@@ -679,6 +681,24 @@ async function saveAnimal(event){
     elements.animalFormError.textContent=error?.message||'保存失败，请检查填写内容。';
   }finally{elements.saveAnimal.disabled=false;}
 }
+async function renderEventsPage(){
+  const summary=$('eventSessionSummary'),list=$('eventsList'),draftsHost=$('eventDraftsList');
+  if(!summary||!list||!draftsHost)return;
+  const session=navState.sessionId?dashboardData.sessions.find(item=>item.session_id===navState.sessionId):null;
+  if(!session){activeAnimalSession=null;activeAnimalConfig=null;$('eventMeta').textContent='未选择场次';summary.innerHTML=emptyState('请先选择调查场次，再查看或新增动物事件记录。');list.innerHTML='';draftsHost.innerHTML='';$('addEventPageButton').disabled=true;return;}
+  const transect=dashboardData.transects.find(item=>item.transect_record_id===session.transect_record_id);
+  activeAnimalSession=session.session_id;activeAnimalConfig=session.field_config_snapshot??transect?.field_config??null;
+  $('eventMeta').textContent='当前场次记录';
+  summary.innerHTML=`<div class="event-context-card"><strong>${escapeHtml(session.survey_date)} · ${escapeHtml(transect?.transect_code||'样线不可用')}</strong><span>场次：${escapeHtml(session.session_number||'未编号')}</span><span>调查人员：${escapeHtml((session.observers||[]).join('、')||'未填写')}</span></div>`;
+  $('addEventPageButton').disabled=false;
+  const [records,drafts]=await Promise.all([listAnimalRecords({session_id:session.session_id}),listDrafts({session_id:session.session_id})]);
+  list.innerHTML=records.length?records.map(record=>`<article class="record-card animal-record-card"><div class="record-main"><div class="record-title">${escapeHtml(record.event_id||'未分配编号')}</div><div class="record-subtitle">${escapeHtml([record.animal_group,record.subject].filter(Boolean).join(' · ')||'未填写调查对象')}</div><div class="record-remark">${escapeHtml(buildAnimalNote(record))}</div></div><div class="record-actions"><button class="button button-small button-primary" data-animal-action="copy-note" data-id="${escapeHtml(record.record_id)}" type="button">复制文本</button><button class="button button-small button-secondary" data-animal-action="edit" data-id="${escapeHtml(record.record_id)}" type="button">编辑</button><button class="button button-small button-danger" data-animal-action="delete" data-id="${escapeHtml(record.record_id)}" type="button">删除</button></div></article>`).join(''):emptyState('本场次暂无动物事件记录。点击“新建事件”开始记录。');
+  draftsHost.innerHTML=drafts.length?drafts.map(draft=>{const data=draft.form_data||{};return `<article class="record-card draft-record-card"><div class="record-main"><div class="record-title">未完成草稿</div><div class="record-subtitle">${escapeHtml([data.animal_group,data.subject].filter(Boolean).join(' · ')||'尚未填写调查对象')}</div></div><div class="record-actions"><button class="button button-small button-secondary" data-draft-action="edit" data-id="${escapeHtml(draft.draft_id)}" type="button">继续填写</button><button class="button button-small button-danger" data-draft-action="delete" data-id="${escapeHtml(draft.draft_id)}" type="button">删除草稿</button></div></article>`;}).join(''):emptyState('本场次暂无未完成草稿。');
+}
+function buildAnimalNote(record){
+  return FIELD_CATALOG.record.filter(field=>{const value=record[field.key];return Array.isArray(value)?value.length>0:value!==null&&value!==undefined&&String(value).trim()!=='';}).map(field=>field.label+'：'+(Array.isArray(record[field.key])?record[field.key].join('、'):record[field.key])).join('\\n');
+}
+
 async function loadSessionDrafts(sessionId){
   const drafts=await listDrafts({session_id:sessionId});
   if(!elements.sessionDrafts)return;
@@ -724,14 +744,10 @@ async function handleAnimalAction(action,id){
     const record=await getAnimalRecord(id);
     if(!record||record.deleted_at)return;
     if(action==='copy-note'){
-      const labels={animal_group:'动物类群',subject:'调查对象',total_count:'个体总数',male_count:'雄性数量',female_count:'雌性数量',juvenile_count:'幼体数量',adult_count:'成体数量',subadult_count:'亚成体数量',tadpole_count:'蝌蚪数量',egg_count:'卵数量',perpendicular_distance_m:'截距（m）',local_habitat:'局部生境',behavior_type:'行为类型',evidence_type:'证据类型',remark:'备注'};
-      const lines=Object.entries(labels).filter(([key])=>{
-        const value=record[key];
-        return Array.isArray(value)?value.length>0:value!==null&&value!==undefined&&String(value).trim()!=='';
-      }).map(([key,label])=>label+'：'+(Array.isArray(record[key])?record[key].join('、'):record[key]));
-      if(!lines.length){setStatus('当前事件没有已填写的字段可复制。',true);return;}
-      try{await navigator.clipboard.writeText(lines.join('；'));setStatus('已复制已填写字段，可粘贴到两步路备注。');}
-      catch(error){setStatus('复制失败，请检查浏览器剪贴板权限。',true);}
+      const note=buildAnimalNote(record);
+      if(!note){setStatus('当前事件没有已填写的字段可复制。',true);return;}
+      try{await copyTextToClipboard(note);setStatus('已复制全部已填写字段，可粘贴到两步路备注。');}
+      catch(error){setStatus(`复制失败：${error?.message||'请检查浏览器剪贴板权限。'}`,true);}
       return;
     }
     if(action==='edit'){openAnimalDialog('edit',record);return;}
@@ -740,6 +756,7 @@ async function handleAnimalAction(action,id){
       await softDeleteAnimalRecord(id);
       await loadSessionAnimalRecords(activeAnimalSession);
       await loadDashboard('动物事件记录已删除。');
+      if(navState.page==='events')await renderEventsPage();
     }
   }catch(error){console.error('动物事件操作失败：',error);setStatus(`动物事件操作失败：${error?.message||'未知错误'}`,true);}
 }
@@ -1103,6 +1120,9 @@ elements.addTask.addEventListener('click', async () => openTaskDialog('create', 
 elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',{task_id:navState.taskId||''},await listTasks()));
 elements.transects.addEventListener('click',event=>{const b=event.target.closest('button[data-transect-action][data-id]');if(b)handleTransectAction(b.dataset.transectAction,b.dataset.id);});
 elements.sessions.addEventListener('click',event=>{const b=event.target.closest('button[data-session-action][data-id]');if(b)handleSessionAction(b.dataset.sessionAction,b.dataset.id);});
+$('addEventPageButton').addEventListener('click',()=>{if(activeAnimalSession)openAnimalDialog('create');});
+$('eventsList').addEventListener('click',event=>{const b=event.target.closest('button[data-animal-action][data-id]');if(b)handleAnimalAction(b.dataset.animalAction,b.dataset.id);});
+$('eventDraftsList').addEventListener('click',event=>{const b=event.target.closest('button[data-draft-action][data-id]');if(b)handleDraftAction(b.dataset.draftAction,b.dataset.id);});
 $('trashBin').addEventListener('click',event=>{
   const button=event.target.closest('button[data-trash-action][data-id]');
   if(button)handleTrashAction(button.dataset.trashAction,button.dataset.id);
