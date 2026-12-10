@@ -16,14 +16,22 @@
         <h1>EcoSurvey <span>V2</span></h1>
         <p class="subtitle">野外调查记录器</p>
       </div>
-      <button id="refreshButton" class="button button-secondary" type="button">刷新数据</button>
+      <div class="header-actions"><button id="systemManagementButton" class="button button-secondary" type="button">系统管理</button><button id="refreshButton" class="button button-secondary" type="button">刷新数据</button></div>
     </header>
+    <nav class="primary-nav" aria-label="主要导航">
+      <button type="button" class="nav-item" data-page="projects" aria-current="page">项目</button>
+      <button type="button" class="nav-item" data-page="tasks">任务</button>
+      <button type="button" class="nav-item" data-page="transects">样线</button>
+      <button type="button" class="nav-item" data-page="sessions">场次</button>
+    </nav>
+    <div class="page-context" id="pageContext" aria-live="polite"></div>
 
     <section class="notice" aria-label="版本说明">
       <strong>V2 独立工作区</strong>
       <span>本页面只使用 EcoSurveyV2 数据库，不读取或迁移旧版数据。项目、任务、样线及调查场次管理功能已开放。</span>
     </section>
 
+    <section id="page-projects" class="app-page is-active" data-page-panel="projects">
     <section class="summary-grid" aria-label="数据概览">
       <article class="summary-card"><span>项目</span><strong id="projectCount">—</strong></article>
       <article class="summary-card"><span>任务</span><strong id="taskCount">—</strong></article>
@@ -43,22 +51,30 @@
       </div>
       <div id="projectsList" class="record-list"></div>
     </section>
+    </section>
 
+    <section id="page-tasks" class="app-page" data-page-panel="tasks">
     <section class="data-section">
       <div class="section-heading"><div><p class="eyebrow">02 · TASKS</p><h2>任务</h2></div><div class="section-actions"><span id="taskMeta" class="section-meta"></span><button id="addTaskButton" class="button button-primary" type="button">新建任务</button></div></div>
       <div id="tasksList" class="record-list"></div>
     </section>
+    </section>
 
+    <section id="page-transects" class="app-page" data-page-panel="transects">
     <section class="data-section">
       <div class="section-heading"><div><p class="eyebrow">03 · TRANSECTS</p><h2>样线</h2></div><div class="section-actions"><span id="transectMeta" class="section-meta"></span><button id="addTransectButton" class="button button-primary" type="button">新建样线</button></div></div>
       <div id="transectsList" class="record-list"></div>
     </section>
+    </section>
 
+    <section id="page-sessions" class="app-page" data-page-panel="sessions">
     <section class="data-section">
       <div class="section-heading"><div><p class="eyebrow">04 · SESSIONS</p><h2>调查场次</h2></div><span id="sessionMeta" class="section-meta"></span></div>
       <div id="sessionsList" class="record-list"></div>
     </section>
+    </section>
 
+    <section id="page-system" class="app-page" data-page-panel="system">
     <section id="trashBin" class="data-section trash-section">
       <div class="section-heading"><div><p class="eyebrow">05 · RECYCLE BIN</p><h2>回收站</h2></div><div class="section-meta">已删除场次 <strong id="trashSessionCount">0</strong> · 独立删除事件 <strong id="trashAnimalCount">0</strong></div></div>
       <div class="trash-subsection"><h3>调查场次</h3><div id="trashSessionsList" class="record-list"></div></div>
@@ -88,6 +104,7 @@
         <div><strong>导入前自动备份</strong><p id="backupInfo" class="field-config-hint">正在读取自动备份信息……</p></div>
         <button id="backupRestoreButton" class="button button-secondary" type="button" disabled>恢复最近自动备份</button>
       </div>
+    </section>
     </section>
     <footer class="page-footer">
       <span>EcoSurvey V2</span>
