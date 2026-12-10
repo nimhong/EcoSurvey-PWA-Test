@@ -189,10 +189,18 @@ function navigateToPage(page) {
 }
 function renderPageContext() {
   const host=$('pageContext'); if(!host)return;
-  const project=dashboardData.projects.find(x=>x.project_id===navState.projectId);
-  const task=dashboardData.tasks.find(x=>x.task_id===navState.taskId);
-  const transect=dashboardData.transects.find(x=>x.transect_record_id===navState.transectId);
-  host.textContent = ({tasks:project?.project_name||'尚未选择项目',transects:task?.task_name||'尚未选择任务',sessions:transect?.transect_code||'尚未选择样线'})[navState.page] || '';
+  const config={
+    tasks:{label:'当前项目',value:navState.projectId,items:dashboardData.projects.map(x=>[x.project_id,x.project_name]),placeholder:'选择项目',level:'project'},
+    transects:{label:'当前任务',value:navState.taskId,items:dashboardData.tasks.filter(x=>!navState.projectId||x.project_id===navState.projectId).map(x=>[x.task_id,x.task_name]),placeholder:'选择任务',level:'task'},
+    sessions:{label:'当前样线',value:navState.transectId,items:dashboardData.transects.filter(x=>!navState.taskId||x.task_id===navState.taskId).map(x=>[x.transect_record_id,[x.transect_code,x.transect_name].filter(Boolean).join(' · ')]),placeholder:'选择样线',level:'transect'}
+  }[navState.page];
+  if(!config){host.innerHTML='';return;}
+  host.innerHTML='<label class="context-picker"><span>'+config.label+'</span><select id="pageContextSelect"><option value="">'+config.placeholder+'</option>'+config.items.map(([id,label])=>'<option value="'+escapeHtml(id)+'" '+(id===config.value?'selected':'')+'>'+escapeHtml(label)+'</option>').join('')+'</select></label>';
+  const select=$('pageContextSelect');
+  select.addEventListener('change',()=>{
+    setNavigationContext(config.level,select.value);
+    renderScopedPages();
+  });
 }
 function validateNavigationContext() {
   if(navState.projectId&&!dashboardData.projects.some(x=>x.project_id===navState.projectId))navState.projectId='';
@@ -390,6 +398,7 @@ async function handleTransectAction(action,id) {
       return;
     }
     if(action==='again'){
+      setNavigationContext('transect',id);
       const suggested=await getSuggestedSessionData({source_transect_id:id}) || {};
       openSessionDialog('create',{...suggested,transect_record_id:id,survey_date:getBeijingDate()},transect);
       return;
@@ -499,6 +508,7 @@ async function saveSession(event){
     let savedSession;
     if(sessionDialogMode==='edit'){savedSession=await updateSession(elements.sessionId.value,data);if(!savedSession)throw Error('场次不存在或已删除，无法修改。');}
     else savedSession=await createSession(data);
+    setNavigationContext('session',savedSession.session_id);
     closeSessionDialog();
     await loadDashboard(sessionDialogMode==='edit'?'场次修改已保存。':'调查场次创建成功。');
     const transect=await getTransect(savedSession.transect_record_id);
