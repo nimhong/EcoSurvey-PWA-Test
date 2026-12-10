@@ -273,7 +273,7 @@ function renderProjects(projects) {
         ${project.remark ? `<div class="record-remark">${escapeHtml(project.remark)}</div>` : ''}
       </div>
       <div class="record-actions">
-        <button class="button button-small button-secondary" type="button" data-action="open-tasks" data-id="${escapeHtml(project.project_id)}">进入任务</button><button class="button button-small button-secondary" type="button" data-action="view" data-id="${escapeHtml(project.project_id)}">查看</button>
+        <button class="button button-small button-primary" type="button" data-action="open-tasks" data-id="${escapeHtml(project.project_id)}">进入任务</button><button class="button button-small button-secondary" type="button" data-action="view" data-id="${escapeHtml(project.project_id)}">查看</button>
         <button class="button button-small button-secondary" type="button" data-action="edit" data-id="${escapeHtml(project.project_id)}">编辑</button>
         <button class="button button-small button-danger" type="button" data-action="delete" data-id="${escapeHtml(project.project_id)}">删除</button>
       </div>
@@ -283,12 +283,12 @@ function renderProjects(projects) {
 
 
 function renderTasks(tasks, projects) {
-  if (!tasks.length) { elements.tasks.innerHTML = emptyState('暂无任务。点击“新建任务”建立调查任务。'); return; }
+  if (!tasks.length) { elements.tasks.innerHTML = emptyState(navState.projectId?'当前项目暂无任务。点击“新建任务”建立任务。':'请先选择项目，再查看该项目下的任务。'); return; }
   const byId = new Map(projects.map(p => [p.project_id, p]));
   elements.tasks.innerHTML = tasks.map(task => {
     const project = task.project_id ? byId.get(task.project_id) : null;
     const subtitle = [project ? `项目：${project.project_name}` : '独立任务', task.planned_start_date ? `开始：${task.planned_start_date}` : '', task.planned_end_date ? `结束：${task.planned_end_date}` : ''].filter(Boolean).join(' · ');
-    return `<article class="record-card task-card"><div class="record-main"><div class="record-title">${escapeHtml(task.task_name)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div>${task.remark ? `<div class="record-remark">${escapeHtml(task.remark)}</div>` : ''}</div><div class="record-actions"><span class="record-tag">${escapeHtml(task.status || '未开始')}</span><button class="button button-small button-secondary" data-task-action="open-transects" data-id="${escapeHtml(task.task_id)}" type="button">进入样线</button><button class="button button-small button-secondary" data-task-action="view" data-id="${escapeHtml(task.task_id)}" type="button">查看</button><button class="button button-small button-secondary" data-task-action="edit" data-id="${escapeHtml(task.task_id)}" type="button">编辑</button><button class="button button-small button-danger" data-task-action="delete" data-id="${escapeHtml(task.task_id)}" type="button">删除</button></div></article>`;
+    return `<article class="record-card task-card"><div class="record-main"><div class="record-title">${escapeHtml(task.task_name)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div>${task.remark ? `<div class="record-remark">${escapeHtml(task.remark)}</div>` : ''}</div><div class="record-actions"><span class="record-tag">${escapeHtml(task.status || '未开始')}</span><button class="button button-small button-primary" data-task-action="open-transects" data-id="${escapeHtml(task.task_id)}" type="button">进入样线</button><button class="button button-small button-secondary" data-task-action="view" data-id="${escapeHtml(task.task_id)}" type="button">查看</button><button class="button button-small button-secondary" data-task-action="edit" data-id="${escapeHtml(task.task_id)}" type="button">编辑</button><button class="button button-small button-danger" data-task-action="delete" data-id="${escapeHtml(task.task_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
 function splitPeople(value) { return String(value || '').split(/\r?\n/).map(v => v.trim()).filter(Boolean); }
@@ -738,7 +738,7 @@ async function handleSessionAction(action,id){
 }
 
 function renderTransects(transects,taskById){
-  if(!transects.length){elements.transects.innerHTML=emptyState('暂无样线。点击“新建样线”建立调查样线。');return;}
+  if(!transects.length){elements.transects.innerHTML=emptyState(navState.taskId?'当前任务暂无样线。点击“新建样线”建立调查样线。':'请先选择任务，再查看该任务下的样线。');return;}
   elements.transects.innerHTML=transects.map(t=>{
     const task=t.task_id?taskById.get(t.task_id):null;
     const subtitle=[`系统编号：${t.system_code}`,task?`任务：${task.task_name}`:'独立样线'].join(' · ');
@@ -1079,8 +1079,8 @@ elements.backupImportButton.addEventListener('click', () => elements.backupFileI
 elements.backupFileInput.addEventListener('change', event => handleBackupImport(event.target.files?.[0]));
 elements.backupRestoreButton.addEventListener('click', handleBackupRestore);
 elements.addProject.addEventListener('click', () => openProjectDialog('create'));
-elements.addTask.addEventListener('click', async () => openTaskDialog('create', null, await listProjects()));
-elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',null,await listTasks()));
+elements.addTask.addEventListener('click', async () => openTaskDialog('create', {project_id:navState.projectId||''}, await listProjects()));
+elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',{task_id:navState.taskId||''},await listTasks()));
 elements.transects.addEventListener('click',event=>{const b=event.target.closest('button[data-transect-action][data-id]');if(b)handleTransectAction(b.dataset.transectAction,b.dataset.id);});
 elements.sessions.addEventListener('click',event=>{const b=event.target.closest('button[data-session-action][data-id]');if(b)handleSessionAction(b.dataset.sessionAction,b.dataset.id);});
 $('trashBin').addEventListener('click',event=>{
