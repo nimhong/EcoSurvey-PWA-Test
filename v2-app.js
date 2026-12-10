@@ -640,6 +640,7 @@ async function saveDraft(){
     if(elements.animalDialog.open)elements.animalDialog.close();
     activeAnimalDraft=null;
     await loadSessionDrafts(activeAnimalSession);
+    if(navState.page==='events')await renderEventsPage();
     setStatus('草稿已暂存，尚未生成事件编号。');
   }catch(error){
     console.error('草稿暂存失败：',error);
@@ -721,6 +722,7 @@ async function handleDraftAction(action,id){
       const removed=await softDeleteDraft(id);
       if(!removed)throw new Error('草稿不存在或已删除。');
       await loadSessionDrafts(activeAnimalSession);
+      if(navState.page==='events')await renderEventsPage();
       setStatus('草稿已删除。');
     }
   }catch(error){
@@ -765,7 +767,7 @@ async function handleSessionAction(action,id){
   try{
     const session=await getSession(id);if(!session||session.deleted_at){await loadDashboard('场次已不存在，列表已刷新。');return;}
     const transect=await getTransect(session.transect_record_id);
-    if(action==='enter'){setNavigationContext('session',id);openSessionDialog('edit',session,transect);return;}
+    if(action==='enter'){setNavigationContext('session',id);navigateToPage('events');renderScopedPages();return;}
     if(action==='view'||action==='edit'){openSessionDialog(action,session,transect);return;}
     if(action==='delete'){
       if(!window.confirm(`确定删除场次“${session.session_number}”（${session.survey_date}）吗？该场次下的动物记录和草稿也会被软删除。`))return;
