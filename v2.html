@@ -65,6 +65,15 @@
       <div class="trash-subsection"><h3>动物事件记录</h3><div id="trashAnimalsList" class="record-list"></div></div>
       <p class="field-config-hint">场次级联删除的动物事件不单独列出，恢复场次时会一并恢复。当前版本提供恢复操作，暂不提供永久删除，避免误删后无法恢复。</p>
     </section>
+    <section class="data-section integrity-section">
+      <div class="section-heading">
+        <div><p class="eyebrow">06 · DATA INTEGRITY</p><h2>数据完整性检查</h2></div>
+        <button id="integrityCheckButton" class="button button-secondary" type="button">执行检查</button>
+      </div>
+      <p class="field-config-hint">只读检查项目、任务、样线、调查场次、动物事件和草稿之间的关联。检查不会修改、恢复或删除数据。</p>
+      <div id="integritySummary" aria-live="polite"><div class="empty-state">尚未执行检查。</div></div>
+      <div id="integrityResults" class="integrity-results"></div>
+    </section>
     <footer class="page-footer">
       <span>EcoSurvey V2</span>
       <span id="lastUpdated">尚未读取</span>
