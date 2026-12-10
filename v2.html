@@ -205,7 +205,8 @@
       <label for="sessionObservers">调查人员</label><textarea id="sessionObservers" rows="2" placeholder="每行填写一人"></textarea>
       <label for="sessionIdentifiers">物种鉴定人员</label><textarea id="sessionIdentifiers" rows="2" placeholder="每行填写一人"></textarea>
       <label for="sessionRecorder">记录员</label><input id="sessionRecorder" type="text" maxlength="100">
-      <label for="sessionWeather">天气</label><input id="sessionWeather" type="text" maxlength="100">
+      <fieldset class="choice-panel"><legend>天气（可多选）</legend><div id="sessionWeatherChoices" class="choice-chip-list"></div></fieldset>
+      <fieldset class="choice-panel"><legend>主要生境类型（可多选）</legend><div id="sessionMainHabitatChoices" class="choice-chip-list"></div></fieldset>
       <label for="sessionRemark">备注</label><textarea id="sessionRemark" rows="3" maxlength="2000"></textarea>
       <fieldset class="field-config-panel session-snapshot-panel">
         <legend>本场次字段配置快照</legend>
