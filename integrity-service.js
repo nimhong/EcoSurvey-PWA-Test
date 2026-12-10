@@ -1,194 +1,117 @@
 /**
  * EcoSurvey V2 - 全库关联完整性检查
  *
- * 只读取数据并报告父子关联异常，不修改、恢复或删除任何记录。
- * 检查范围包括软删除记录，避免回收站中的异常关系被遗漏。
+ * 只读检查六类数据的父子关联及软删除状态，不执行自动修复。
  */
-
-import {
-    STORE_NAMES,
-    runTransaction
-} from './db.js';
+import { STORE_NAMES, runTransaction } from './db.js';
 
 const CHECK_STORES = Object.freeze([
-    STORE_NAMES.projects,
-    STORE_NAMES.tasks,
-    STORE_NAMES.transects,
-    STORE_NAMES.sessions,
-    STORE_NAMES.animalRecords,
-    STORE_NAMES.drafts
+  STORE_NAMES.projects, STORE_NAMES.tasks, STORE_NAMES.transects,
+  STORE_NAMES.sessions, STORE_NAMES.animalRecords, STORE_NAMES.drafts
 ]);
 
 const ENTITY_ID_FIELDS = Object.freeze({
-    project: 'project_id',
-    task: 'task_id',
-    transect: 'transect_record_id',
-    session: 'session_id',
-    animal_record: 'record_id',
-    draft: 'draft_id'
+  project: 'project_id', task: 'task_id', transect: 'transect_record_id',
+  session: 'session_id', animal_record: 'record_id', draft: 'draft_id'
 });
 
-function createIssue({
+function createIssue({ code, entityType, record, relatedType, relatedId, message }) {
+  const idField = ENTITY_ID_FIELDS[entityType];
+  return {
     code,
-    entityType,
-    record,
-    relatedType,
-    relatedId,
+    entity_type: entityType,
+    record_id: idField ? record?.[idField] ?? null : null,
+    related_type: relatedType,
+    related_id: relatedId ?? null,
+    deleted: Boolean(record?.deleted_at),
     message
-}) {
-    const idField = ENTITY_ID_FIELDS[entityType];
-
-    return {
-        code,
-        entity_type: entityType,
-        record_id: idField ? record?.[idField] ?? null : null,
-        related_type: relatedType,
-        related_id: relatedId ?? null,
-        deleted: Boolean(record?.deleted_at),
-        message
-    };
+  };
 }
 
-/**
- * 对传入的数据执行纯关联分析。
- * 不访问数据库，也不修改传入的数据，便于使用独立测试数据验证。
- */
 function analyzeDataIntegrity(data = {}) {
-    const projects = data.projects || [];
-    const tasks = data.tasks || [];
-    const transects = data.transects || [];
-    const sessions = data.sessions || [];
-    const animalRecords = data.animalRecords || [];
-    const drafts = data.drafts || [];
+  const projects = data.projects || [];
+  const tasks = data.tasks || [];
+  const transects = data.transects || [];
+  const sessions = data.sessions || [];
+  const animalRecords = data.animalRecords || [];
+  const drafts = data.drafts || [];
 
-    const projectIds = new Set(projects.map(item => item.project_id));
-    const taskIds = new Set(tasks.map(item => item.task_id));
-    const transectIds = new Set(transects.map(item => item.transect_record_id));
-    const sessionIds = new Set(sessions.map(item => item.session_id));
+  const projectById = new Map(projects.map(item => [item.project_id, item]));
+  const taskById = new Map(tasks.map(item => [item.task_id, item]));
+  const transectById = new Map(transects.map(item => [item.transect_record_id, item]));
+  const sessionById = new Map(sessions.map(item => [item.session_id, item]));
+  const issues = [];
 
-    const issues = [];
-
-    for (const task of tasks) {
-        if (task.project_id && !projectIds.has(task.project_id)) {
-            issues.push(createIssue({
-                code: 'TASK_PROJECT_NOT_FOUND',
-                entityType: 'task',
-                record: task,
-                relatedType: 'project',
-                relatedId: task.project_id,
-                message: `任务 ${task.task_id} 关联的项目不存在。`
-            }));
-        }
+  function checkParent({ child, childType, parentId, parentType, parentMap, required, label }) {
+    if (!parentId) {
+      if (required) issues.push(createIssue({
+        code: `${childType.toUpperCase()}_${parentType.toUpperCase()}_MISSING`,
+        entityType: childType, record: child, relatedType: parentType,
+        relatedId: null, message: `${label}缺少所属${parentType === 'transect' ? '样线' : parentType === 'session' ? '调查场次' : parentType === 'task' ? '任务' : '项目'}关联。`
+      }));
+      return;
     }
-
-    for (const transect of transects) {
-        if (transect.task_id && !taskIds.has(transect.task_id)) {
-            issues.push(createIssue({
-                code: 'TRANSECT_TASK_NOT_FOUND',
-                entityType: 'transect',
-                record: transect,
-                relatedType: 'task',
-                relatedId: transect.task_id,
-                message: `样线 ${transect.transect_record_id} 关联的任务不存在。`
-            }));
-        }
+    const parent = parentMap.get(parentId);
+    if (!parent) {
+      issues.push(createIssue({
+        code: `${childType.toUpperCase()}_${parentType.toUpperCase()}_NOT_FOUND`,
+        entityType: childType, record: child, relatedType: parentType,
+        relatedId: parentId, message: `${label}关联的父记录不存在。`
+      }));
+      return;
     }
-
-    for (const session of sessions) {
-        if (!session.transect_record_id || !transectIds.has(session.transect_record_id)) {
-            issues.push(createIssue({
-                code: 'SESSION_TRANSECT_NOT_FOUND',
-                entityType: 'session',
-                record: session,
-                relatedType: 'transect',
-                relatedId: session.transect_record_id,
-                message: `场次 ${session.session_id} 关联的样线不存在。`
-            }));
-        }
+    // 级联删除时父子均为删除状态属于正常情况；活动子记录挂在已删除父记录下才报错。
+    if (!child.deleted_at && parent.deleted_at) {
+      issues.push(createIssue({
+        code: `${childType.toUpperCase()}_${parentType.toUpperCase()}_DELETED`,
+        entityType: childType, record: child, relatedType: parentType,
+        relatedId: parentId, message: `${label}仍处于有效状态，但所属父记录已删除。`
+      }));
     }
+  }
 
-    for (const record of animalRecords) {
-        if (!record.session_id || !sessionIds.has(record.session_id)) {
-            issues.push(createIssue({
-                code: 'ANIMAL_SESSION_NOT_FOUND',
-                entityType: 'animal_record',
-                record,
-                relatedType: 'session',
-                relatedId: record.session_id,
-                message: `动物记录 ${record.record_id} 关联的场次不存在。`
-            }));
-        }
-    }
+  for (const task of tasks) {
+    checkParent({ child: task, childType: 'task', parentId: task.project_id,
+      parentType: 'project', parentMap: projectById, required: false, label: `任务 ${task.task_id}` });
+  }
+  for (const transect of transects) {
+    checkParent({ child: transect, childType: 'transect', parentId: transect.task_id,
+      parentType: 'task', parentMap: taskById, required: false, label: `样线 ${transect.transect_record_id}` });
+  }
+  for (const session of sessions) {
+    checkParent({ child: session, childType: 'session', parentId: session.transect_record_id,
+      parentType: 'transect', parentMap: transectById, required: true, label: `场次 ${session.session_id}` });
+  }
+  for (const record of animalRecords) {
+    checkParent({ child: record, childType: 'animal_record', parentId: record.session_id,
+      parentType: 'session', parentMap: sessionById, required: true, label: `动物事件 ${record.record_id}` });
+  }
+  for (const draft of drafts) {
+    checkParent({ child: draft, childType: 'draft', parentId: draft.session_id,
+      parentType: 'session', parentMap: sessionById, required: true, label: `草稿 ${draft.draft_id}` });
+  }
 
-    for (const draft of drafts) {
-        if (draft.session_id && !sessionIds.has(draft.session_id)) {
-            issues.push(createIssue({
-                code: 'DRAFT_SESSION_NOT_FOUND',
-                entityType: 'draft',
-                record: draft,
-                relatedType: 'session',
-                relatedId: draft.session_id,
-                message: `草稿 ${draft.draft_id} 关联的场次不存在。`
-            }));
-        }
-    }
-
-    return {
-        checked_at: new Date().toISOString(),
-        record_counts: {
-            projects: projects.length,
-            tasks: tasks.length,
-            transects: transects.length,
-            sessions: sessions.length,
-            animal_records: animalRecords.length,
-            drafts: drafts.length
-        },
-        issue_count: issues.length,
-        issues
-    };
+  return {
+    checked_at: new Date().toISOString(),
+    record_counts: {
+      projects: projects.length, tasks: tasks.length, transects: transects.length,
+      sessions: sessions.length, animal_records: animalRecords.length, drafts: drafts.length
+    },
+    issue_count: issues.length,
+    issues
+  };
 }
 
-/**
- * 从正式数据库读取一致快照，再交由纯分析函数检查。
- * 数据库事务为 readonly，不写入任何对象仓库。
- */
 async function checkDataIntegrity() {
-    const data = await runTransaction(
-        CHECK_STORES,
-        'readonly',
-        transaction => Promise.all(
-            CHECK_STORES.map(storeName =>
-                new Promise((resolve, reject) => {
-                    const request = transaction.objectStore(storeName).getAll();
-                    request.onsuccess = () => resolve(request.result || []);
-                    request.onerror = () => reject(
-                        request.error || new Error(`读取 ${storeName} 失败。`)
-                    );
-                })
-            )
-        )
-    );
-
-    const [
-        projects,
-        tasks,
-        transects,
-        sessions,
-        animalRecords,
-        drafts
-    ] = data;
-
-    return analyzeDataIntegrity({
-        projects,
-        tasks,
-        transects,
-        sessions,
-        animalRecords,
-        drafts
-    });
+  const data = await runTransaction(CHECK_STORES, 'readonly', transaction =>
+    Promise.all(CHECK_STORES.map(storeName => new Promise((resolve, reject) => {
+      const request = transaction.objectStore(storeName).getAll();
+      request.onsuccess = () => resolve(request.result || []);
+      request.onerror = () => reject(request.error || new Error(`读取 ${storeName} 失败。`));
+    })))
+  );
+  const [projects, tasks, transects, sessions, animalRecords, drafts] = data;
+  return analyzeDataIntegrity({ projects, tasks, transects, sessions, animalRecords, drafts });
 }
 
-export {
-    analyzeDataIntegrity,
-    checkDataIntegrity
-};
+export { analyzeDataIntegrity, checkDataIntegrity };
