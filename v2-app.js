@@ -172,8 +172,18 @@ let dashboardData = { projects:[], tasks:[], transects:[], sessions:[], deletedS
 function saveNavigationState() { try { localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(navState)); } catch (error) { console.warn('导航状态保存失败：', error); } }
 function setNavigationContext(level, id) {
   if (level === 'project') { navState.projectId=id||''; navState.taskId=''; navState.transectId=''; navState.sessionId=''; }
-  if (level === 'task') { navState.taskId=id||''; navState.transectId=''; navState.sessionId=''; }
-  if (level === 'transect') { navState.transectId=id||''; navState.sessionId=''; }
+  if (level === 'task') {
+    navState.taskId=id||''; navState.transectId=''; navState.sessionId='';
+    const task=dashboardData.tasks.find(item=>item.task_id===id);
+    if(task?.project_id)navState.projectId=task.project_id;
+  }
+  if (level === 'transect') {
+    navState.transectId=id||''; navState.sessionId='';
+    const transect=dashboardData.transects.find(item=>item.transect_record_id===id);
+    if(transect?.task_id)navState.taskId=transect.task_id;
+    const task=dashboardData.tasks.find(item=>item.task_id===navState.taskId);
+    if(task?.project_id)navState.projectId=task.project_id;
+  }
   if (level === 'session') navState.sessionId=id||'';
   saveNavigationState();
 }
