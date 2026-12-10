@@ -158,3 +158,9 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
 .integrity-issue-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#7c3f35;font-size:13px}
 .integrity-issue p{margin:7px 0;color:#684b47;font-size:13px}
 .integrity-issue small{color:#9a7771;font-size:11px;overflow-wrap:anywhere}
+
+
+.backup-restore-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px;border:1px solid #e1e9eb;border-radius:10px;background:#fbfdfd}
+.backup-restore-row strong{color:#35565b;font-size:13px}
+.backup-restore-row .field-config-hint{margin:5px 0 0}
+@media(max-width:620px){.backup-section .section-heading{align-items:flex-start;flex-direction:column}.backup-section .section-actions{width:100%;align-items:stretch;flex-direction:column}.backup-restore-row{align-items:flex-start;flex-direction:column;width:100%}}
