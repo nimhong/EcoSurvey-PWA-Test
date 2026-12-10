@@ -143,3 +143,18 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
 .session-draft-heading h3{margin:0;color:#486169;font-size:14px}
 .draft-record-card{background:#fbfcfc;border-style:dashed}
 @media(max-width:620px){.session-draft-heading{align-items:flex-start;flex-direction:column;gap:4px}}
+
+
+.integrity-section .section-heading{align-items:center}
+.integrity-stats{display:flex;flex-wrap:wrap;gap:10px 24px;padding:12px 0;color:#526c72;font-size:13px}
+.integrity-stats strong{font-size:18px;color:#244e57}
+.integrity-error-count{color:#a33e2f!important}
+.integrity-ok-count{color:#26705b!important}
+.integrity-timestamp{margin:0 0 9px;color:#87969a;font-size:11px}
+.integrity-counts{display:flex;flex-wrap:wrap;gap:7px 14px;padding:9px 0;color:#718187;font-size:12px}
+.integrity-clean{color:#26705b;background:#f3faf6;border-color:#d9ece1}
+.integrity-results{display:grid;gap:8px;margin-top:8px}
+.integrity-issue{padding:12px;border:1px solid #f0d9d4;border-radius:9px;background:#fffaf9}
+.integrity-issue-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#7c3f35;font-size:13px}
+.integrity-issue p{margin:7px 0;color:#684b47;font-size:13px}
+.integrity-issue small{color:#9a7771;font-size:11px;overflow-wrap:anywhere}
