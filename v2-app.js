@@ -399,6 +399,7 @@ function openSessionDialog(mode,session,transect){
   const addAnimalButton = elements.sessionAnimalRecords.parentElement.querySelector('[data-action="add-animal-record"]');
   if (mode === 'create') {
     elements.sessionAnimalRecords.innerHTML = emptyState('场次创建后，方可新增本场次的动物事件记录。');
+    elements.sessionDrafts.innerHTML = emptyState('场次创建后，方可暂存本场次的草稿。');
     if (addAnimalButton) addAnimalButton.hidden = true;
   } else {
     if (addAnimalButton) addAnimalButton.hidden = false;
