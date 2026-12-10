@@ -23,6 +23,7 @@
       <button type="button" class="nav-item" data-page="tasks">任务</button>
       <button type="button" class="nav-item" data-page="transects">样线</button>
       <button type="button" class="nav-item" data-page="sessions">场次</button>
+      <button type="button" class="nav-item" data-page="events">事件</button>
     </nav>
     <div class="page-context" id="pageContext" aria-live="polite"></div>
 
@@ -76,6 +77,13 @@
     </section>
     </section>
 
+    <section id="page-events" class="app-page" data-page-panel="events">
+      <section class="data-section">
+        <div class="section-heading"><div><p class="eyebrow">05 · ANIMAL EVENTS</p><h2>动物事件记录</h2></div><div class="section-actions"><span id="eventMeta" class="section-meta"></span><button id="addEventPageButton" class="button button-primary" type="button">新建事件</button></div></div>
+        <div id="eventSessionSummary" class="event-session-summary"></div><div id="eventsList" class="record-list"></div>
+        <div class="event-drafts-heading"><h3>未完成草稿</h3><span class="section-meta">草稿不分配事件编号</span></div><div id="eventDraftsList" class="record-list"></div>
+      </section>
+    </section>
     <section id="page-system" class="app-page" data-page-panel="system">
     <section id="trashBin" class="data-section trash-section">
       <div class="section-heading"><div><p class="eyebrow">05 · RECYCLE BIN</p><h2>回收站</h2></div><div class="section-meta">已删除场次 <strong id="trashSessionCount">0</strong> · 独立删除事件 <strong id="trashAnimalCount">0</strong></div></div>
