@@ -137,3 +137,9 @@ h2 { margin: 0; color: #244e57; font-size: 19px; }
 .trash-record-card{align-items:center}
 .trash-record-card .record-subtitle{overflow-wrap:anywhere}
 @media(max-width:620px){.trash-record-card{align-items:flex-start}.trash-record-card .record-actions{width:100%;justify-content:flex-end}}
+
+
+.session-draft-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:18px 0 9px;padding-top:14px;border-top:1px solid #e5eded}
+.session-draft-heading h3{margin:0;color:#486169;font-size:14px}
+.draft-record-card{background:#fbfcfc;border-style:dashed}
+@media(max-width:620px){.session-draft-heading{align-items:flex-start;flex-direction:column;gap:4px}}
