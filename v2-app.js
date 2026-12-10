@@ -123,7 +123,7 @@ const elements = {
   sessionDialogTitle: $('sessionDialogTitle'), sessionId: $('sessionId'),
   sessionTransectId: $('sessionTransectId'), sessionDate: $('sessionDate'),
   sessionObservers: $('sessionObservers'), sessionIdentifiers: $('sessionIdentifiers'),
-  sessionRecorder: $('sessionRecorder'), sessionWeather: $('sessionWeather'),
+  sessionRecorder: $('sessionRecorder'), sessionWeatherChoices: $('sessionWeatherChoices'), sessionMainHabitatChoices: $('sessionMainHabitatChoices'),
   sessionRemark: $('sessionRemark'), sessionFormError: $('sessionFormError'),
   saveSession: $('saveSessionButton'),
   sessionFieldConfigSnapshot: $('sessionFieldConfigSnapshot'),
@@ -506,7 +506,7 @@ function openSessionDialog(mode,session,transect){
   }
   const ro=mode==='view';elements.sessionDialogTitle.textContent=mode==='create'?'再次调查 · 新建场次':mode==='edit'?'编辑调查场次':`场次详情 · ${session?.session_number||''}`;
   elements.saveSession.hidden=ro;elements.saveSession.textContent=mode==='edit'?'保存修改':'创建场次';
-  for(const el of elements.sessionForm.querySelectorAll('input,textarea'))el.disabled=ro;
+  for(const el of elements.sessionForm.querySelectorAll('input,textarea,select'))el.disabled=ro;
   elements.sessionDialog.showModal();
 }
 function closeSessionDialog(){if(elements.sessionDialog.open)elements.sessionDialog.close();}
