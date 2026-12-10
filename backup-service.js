@@ -206,42 +206,50 @@ function validateBackup(backup, options = {}) {
         const transectIds = new Set(normalizedStores[STORE_NAMES.transects].map(x => x.transect_record_id));
         const sessionIds = new Set(normalizedStores[STORE_NAMES.sessions].map(x => x.session_id));
     
+        const projectById = new Map(normalizedStores[STORE_NAMES.projects].map(item => [item.project_id, item]));
+        const taskById = new Map(normalizedStores[STORE_NAMES.tasks].map(item => [item.task_id, item]));
+        const transectById = new Map(normalizedStores[STORE_NAMES.transects].map(item => [item.transect_record_id, item]));
+        const sessionById = new Map(normalizedStores[STORE_NAMES.sessions].map(item => [item.session_id, item]));
+
+        const assertParentState = (child, parent, childLabel, parentLabel) => {
+            assert(Boolean(parent), `${childLabel}关联的${parentLabel}不存在。`);
+            assert(
+                child.deleted_at || !parent.deleted_at,
+                `${childLabel}处于有效状态，但关联的${parentLabel}已删除。`
+            );
+        };
+
         for (const task of normalizedStores[STORE_NAMES.tasks]) {
-            if (task.project_id) {
-                assert(projectIds.has(task.project_id), `任务 ${task.task_id} 关联的项目不存在。`);
-            }
+            if (!task.project_id) continue;
+            const project = projectById.get(task.project_id);
+            assertParentState(task, project, `任务 ${task.task_id}`, '项目');
         }
-    
+
         for (const transect of normalizedStores[STORE_NAMES.transects]) {
-            if (transect.task_id) {
-                assert(taskIds.has(transect.task_id), `样线 ${transect.transect_record_id} 关联的任务不存在。`);
-            }
+            if (!transect.task_id) continue;
+            const task = taskById.get(transect.task_id);
+            assertParentState(transect, task, `样线 ${transect.transect_record_id}`, '任务');
         }
-    
+
         for (const session of normalizedStores[STORE_NAMES.sessions]) {
-            assert(
-                transectIds.has(session.transect_record_id),
-                `场次 ${session.session_id} 关联的样线不存在。`
-            );
+            const transect = transectById.get(session.transect_record_id);
+            assertParentState(session, transect, `场次 ${session.session_id}`, '样线');
         }
-    
+
         for (const record of normalizedStores[STORE_NAMES.animalRecords]) {
-            assert(
-                sessionIds.has(record.session_id),
-                `动物记录 ${record.record_id} 关联的场次不存在。`
-            );
+            const session = sessionById.get(record.session_id);
+            assertParentState(record, session, `动物记录 ${record.record_id}`, '调查场次');
         }
-    
+
         for (const draft of normalizedStores[STORE_NAMES.drafts]) {
-            if (draft.session_id) {
-                assert(
-                    sessionIds.has(draft.session_id),
-                    `草稿 ${draft.draft_id} 关联的场次不存在。`
-                );
-            }
+            assert(
+                Boolean(draft.session_id),
+                `草稿 ${draft.draft_id} 缺少所属调查场次。`
+            );
+            const session = sessionById.get(draft.session_id);
+            assertParentState(draft, session, `草稿 ${draft.draft_id}`, '调查场次');
         }
-    
-        }
+    }
 
     return normalizedStores;
 }
