@@ -161,6 +161,62 @@ let activeAnimalSession = null;
 let activeAnimalConfig = null;
 let activeAnimalDraft = null;
 
+const NAV_STORAGE_KEY = 'ecosurvey-v2-navigation';
+const navState = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(NAV_STORAGE_KEY) || '{}');
+    return { page: ['projects','tasks','transects','sessions','system'].includes(saved.page) ? saved.page : 'projects', projectId: saved.projectId || '', taskId: saved.taskId || '', transectId: saved.transectId || '', sessionId: saved.sessionId || '' };
+  } catch { return { page:'projects', projectId:'', taskId:'', transectId:'', sessionId:'' }; }
+})();
+let dashboardData = { projects:[], tasks:[], transects:[], sessions:[], deletedSessions:[], allAnimalRecords:[] };
+function saveNavigationState() { try { localStorage.setItem(NAV_STORAGE_KEY, JSON.stringify(navState)); } catch (error) { console.warn('导航状态保存失败：', error); } }
+function setNavigationContext(level, id) {
+  if (level === 'project') { navState.projectId=id||''; navState.taskId=''; navState.transectId=''; navState.sessionId=''; }
+  if (level === 'task') { navState.taskId=id||''; navState.transectId=''; navState.sessionId=''; }
+  if (level === 'transect') { navState.transectId=id||''; navState.sessionId=''; }
+  if (level === 'session') navState.sessionId=id||'';
+  saveNavigationState();
+}
+function navigateToPage(page) {
+  navState.page=page; saveNavigationState();
+  document.querySelectorAll('[data-page-panel]').forEach(panel => panel.classList.toggle('is-active', panel.dataset.pagePanel === page));
+  document.querySelectorAll('.nav-item[data-page]').forEach(button => {
+    if (button.dataset.page === page) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  });
+  $('systemManagementButton')?.classList.toggle('is-active', page === 'system');
+  renderPageContext();
+}
+function renderPageContext() {
+  const host=$('pageContext'); if(!host)return;
+  const project=dashboardData.projects.find(x=>x.project_id===navState.projectId);
+  const task=dashboardData.tasks.find(x=>x.task_id===navState.taskId);
+  const transect=dashboardData.transects.find(x=>x.transect_record_id===navState.transectId);
+  host.textContent = ({tasks:project?.project_name||'尚未选择项目',transects:task?.task_name||'尚未选择任务',sessions:transect?.transect_code||'尚未选择样线'})[navState.page] || '';
+}
+function validateNavigationContext() {
+  if(navState.projectId&&!dashboardData.projects.some(x=>x.project_id===navState.projectId))navState.projectId='';
+  if(navState.taskId&&!dashboardData.tasks.some(x=>x.task_id===navState.taskId))navState.taskId='';
+  if(navState.transectId&&!dashboardData.transects.some(x=>x.transect_record_id===navState.transectId))navState.transectId='';
+  if(navState.sessionId&&!dashboardData.sessions.some(x=>x.session_id===navState.sessionId))navState.sessionId='';
+  const task=dashboardData.tasks.find(x=>x.task_id===navState.taskId); if(task?.project_id)navState.projectId=task.project_id;
+  const transect=dashboardData.transects.find(x=>x.transect_record_id===navState.transectId); if(transect?.task_id)navState.taskId=transect.task_id;
+  saveNavigationState();
+}
+function renderScopedPages() {
+  const tasks=navState.projectId?dashboardData.tasks.filter(x=>x.project_id===navState.projectId):[];
+  const transects=navState.taskId?dashboardData.transects.filter(x=>x.task_id===navState.taskId):[];
+  const sessions=navState.transectId?dashboardData.sessions.filter(x=>x.transect_record_id===navState.transectId):[];
+  const taskById=new Map(dashboardData.tasks.map(x=>[x.task_id,x]));
+  const transectById=new Map(dashboardData.transects.map(x=>[x.transect_record_id,x]));
+  renderProjects(dashboardData.projects);
+  renderTasks(tasks,dashboardData.projects);
+  renderTransects(transects,taskById);
+  renderSessions(sessions,transectById);
+  renderPageContext();
+}
+
+
 function escapeHtml(value) {
   return String(value ?? '').replace(/[&<>"']/g, character => ({
     '&': '&amp;',
@@ -871,13 +927,11 @@ async function loadDashboard(successMessage = '数据读取成功。') {
     $('transectMeta').textContent = `${transects.length} 条有效样线`;
     $('sessionMeta').textContent = `${sessions.length} 个有效场次`;
 
-    renderProjects(projects);
+    dashboardData={projects,tasks,transects,sessions,deletedSessions,allAnimalRecords};
+    validateNavigationContext();
+    navigateToPage(navState.page);
+    renderScopedPages();
     fillTaskProjects(projects, elements.taskProject.value);
-
-    renderTasks(tasks, projects);
-
-    renderTransects(transects, taskById);
-    renderSessions(sessions, transectById);
     renderTrash(deletedSessions.filter(item=>item.deleted_at),allAnimalRecords.filter(item=>item.deleted_at&&!item.deleted_by_cascade),sessions,transectById);
 
     elements.lastUpdated.textContent = `最近读取：${new Date().toLocaleString('zh-CN', { hour12: false })}`;
