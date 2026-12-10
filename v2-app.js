@@ -699,6 +699,16 @@ async function handleDraftAction(action,id){
   }
 }
 
+async function copyTextToClipboard(text){
+  if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return;}
+  const field=document.createElement('textarea');
+  field.value=text;field.setAttribute('readonly','');
+  field.style.position='fixed';field.style.opacity='0';field.style.pointerEvents='none';
+  document.body.appendChild(field);field.select();
+  const copied=document.execCommand('copy');field.remove();
+  if(!copied)throw new Error('当前浏览器不允许复制到剪贴板。');
+}
+
 async function handleAnimalAction(action,id){
   try{
     const record=await getAnimalRecord(id);
