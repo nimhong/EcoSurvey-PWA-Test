@@ -223,6 +223,8 @@ function validateNavigationContext() {
   saveNavigationState();
 }
 function renderScopedPages() {
+  const addSessionButton=$('addSessionPageButton');
+  if(addSessionButton)addSessionButton.hidden=!navState.transectId||!dashboardData.transects.some(item=>item.transect_record_id===navState.transectId);
   const tasks=navState.projectId?dashboardData.tasks.filter(x=>x.project_id===navState.projectId):[];
   const transects=navState.taskId?dashboardData.transects.filter(x=>x.task_id===navState.taskId):[];
   const sessions=navState.transectId?dashboardData.sessions.filter(x=>x.transect_record_id===navState.transectId):[];
@@ -1153,6 +1155,14 @@ elements.backupRestoreButton.addEventListener('click', handleBackupRestore);
 elements.addProject.addEventListener('click', () => openProjectDialog('create'));
 elements.addTask.addEventListener('click', async () => openTaskDialog('create', {project_id:navState.projectId||''}, await listProjects()));
 elements.addTransect.addEventListener('click',async()=>openTransectDialog('create',{task_id:navState.taskId||''},await listTasks()));
+$('addSessionPageButton').addEventListener('click',async()=>{
+  try{
+    const transect=navState.transectId?await getTransect(navState.transectId):null;
+    if(!transect||transect.deleted_at){setStatus('请先在样线管理中选择一条有效样线。',true);return;}
+    const suggested=await getSuggestedSessionData({source_transect_id:transect.transect_record_id})||{};
+    openSessionDialog('create',{...suggested,transect_record_id:transect.transect_record_id,survey_date:getBeijingDate()},transect);
+  }catch(error){console.error('打开新建调查失败：',error);setStatus(`无法新建调查：${error?.message||'未知错误'}`,true);}
+});
 elements.transects.addEventListener('click',event=>{const b=event.target.closest('button[data-transect-action][data-id]');if(b)handleTransectAction(b.dataset.transectAction,b.dataset.id);});
 elements.sessions.addEventListener('click',event=>{const b=event.target.closest('button[data-session-action][data-id]');if(b)handleSessionAction(b.dataset.sessionAction,b.dataset.id);});
 $('addEventPageButton').addEventListener('click',()=>{if(activeAnimalSession)openAnimalDialog('create');});
