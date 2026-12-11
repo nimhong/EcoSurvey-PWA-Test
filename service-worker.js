@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v17-session-copy-behavior-options';
+const CACHE_NAME = 'ecosurvey-pwa-v18-session-create-entry';
 const APP_SHELL = [
   './',
   './index.html',
