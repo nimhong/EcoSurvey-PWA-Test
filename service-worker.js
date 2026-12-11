@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v16-field-choice-chips';
+const CACHE_NAME = 'ecosurvey-pwa-v17-session-copy-behavior-options';
 const APP_SHELL = [
   './',
   './index.html',
