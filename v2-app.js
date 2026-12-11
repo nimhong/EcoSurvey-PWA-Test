@@ -400,8 +400,8 @@ async function handleTransectAction(action,id) {
       if(sessions.length===0){
         const created=await createSession({transect_record_id:id});
         setNavigationContext('session',created.session_id);
-        await loadDashboard('已创建首次调查场次，正在进入调查。');
-        openSessionDialog('edit',created,transect);
+        await loadDashboard('已创建首次调查场次，请查看场次信息并进入动物事件记录。');
+        openSessionDialog('view',created,transect);
       }else if(sessions.length===1){
         setNavigationContext('session',sessions[0].session_id);
         openSessionDialog('view',sessions[0],transect);
@@ -485,6 +485,7 @@ function renderChoiceChips(host,options,selected=[],name='choice'){
   host.innerHTML=options.map(option=>`<label class="choice-chip"><input type="checkbox" name="${name}" value="${escapeHtml(option)}" ${chosen.has(option)?'checked':''}><span>${escapeHtml(option)}</span></label>`).join('');
 }
 function openSessionDialog(mode,session,transect){
+  $('sessionEnterEventsButton').hidden=mode!=='view';
   sessionDialogMode=mode;elements.sessionForm.reset();elements.sessionFormError.textContent='';
   elements.sessionId.value=session?.session_id||'';elements.sessionTransectId.value=transect.transect_record_id;
   elements.sessionDate.value=session?.survey_date||getBeijingDate();
@@ -1190,6 +1191,12 @@ $('cancelAnimalDialog').addEventListener('click',()=>elements.animalDialog.close
 $('closeTransectDialog').addEventListener('click',closeTransectDialog);
 $('cancelTransectDialog').addEventListener('click',closeTransectDialog);
 $('closeSessionDialog').addEventListener('click',closeSessionDialog);
+$('sessionEnterEventsButton').addEventListener('click',()=>{
+  if(!activeAnimalSession)return;
+  closeSessionDialog();
+  navigateToPage('events');
+  renderScopedPages();
+});
 $('cancelSessionDialog').addEventListener('click',closeSessionDialog);
 elements.tasks.addEventListener('click', event => { const b=event.target.closest('button[data-task-action][data-id]'); if(b) handleTaskAction(b.dataset.taskAction,b.dataset.id); });
 elements.taskFieldTemplate.addEventListener('change',()=>renderFieldConfig(makeFieldConfig(elements.taskFieldTemplate.value)));
