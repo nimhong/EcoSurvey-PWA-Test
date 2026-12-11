@@ -538,7 +538,8 @@ async function saveSession(event){
 
 const HABITAT_OPTIONS = ['针叶林','针阔混交林','落叶阔叶林','常绿阔叶林','灌丛','草地','草坡','农田','果园','河流','湖泊','湿地/沼泽','裸地','裸岩','居民区','其他'];
 const WEATHER_OPTIONS = ['晴','多云','阴','小雨','中雨','大雨','雷雨','雪','雾'];
-const BEHAVIOR_OPTIONS = ['晒背','运动','交配','争斗','觅食','休息'];
+const GENERAL_BEHAVIOR_OPTIONS = ['移动','休息','觅食','饮水','发声','警戒','逃逸','争斗','繁殖','筑巢/筑穴','其他'];
+const HERPETOLOGY_BEHAVIOR_OPTIONS = ['晒背','运动','交配','争斗','觅食','休息'];
 const EVIDENCE_OPTIONS = ['目击','粪便','声音','痕迹','遗留物'];
 const ANIMAL_FIELD_META = {
   animal_group:{label:'动物类群',type:'select',required:true},
@@ -553,7 +554,7 @@ const ANIMAL_FIELD_META = {
   egg_count:{label:'卵数量',type:'number'},
   perpendicular_distance_m:{label:'截距（m）',type:'distance'},
   local_habitat:{label:'局部生境',type:'select',options:HABITAT_OPTIONS},
-  behavior_type:{label:'行为类型',type:'checks',options:BEHAVIOR_OPTIONS},
+  behavior_type:{label:'行为类型',type:'checks'},
   evidence_type:{label:'证据类型',type:'checks',options:EVIDENCE_OPTIONS},
   remark:{label:'备注',type:'textarea'}
 };
@@ -580,7 +581,10 @@ function renderAnimalFormFields(config,record=null){
     }
     if(meta.type==='checks'){
       const selected=Array.isArray(value)?value:[];
-      return `<fieldset class="animal-choice-group"><legend>${label}</legend><div class="animal-choice-list choice-chips">${meta.options.map(option=>`<label><input type="checkbox" data-animal-field="${key}" value="${escapeHtml(option)}" ${selected.includes(option)?'checked':''} ${locked?'disabled':''}><span>${escapeHtml(option)}</span></label>`).join('')}</div></fieldset>`;
+      const options=key==='behavior_type'?(config?.template==='herpetology'?HERPETOLOGY_BEHAVIOR_OPTIONS:GENERAL_BEHAVIOR_OPTIONS):(meta.options||[]);
+      const legacyOptions=selected.filter(option=>!options.includes(option));
+      const allOptions=[...legacyOptions,...options];
+      return `<fieldset class="animal-choice-group"><legend>${label}</legend><div class="animal-choice-list choice-chips">${allOptions.map(option=>`<label><input type="checkbox" data-animal-field="${key}" value="${escapeHtml(option)}" ${selected.includes(option)?'checked':''} ${locked?'disabled':''}><span>${escapeHtml(option)}${legacyOptions.includes(option)?'（历史值）':''}</span></label>`).join('')}</div></fieldset>`;
     }
     if(locked){
       const display=meta.type==='textarea'?String(value):String(value);
@@ -701,7 +705,7 @@ async function renderEventsPage(){
   const transect=dashboardData.transects.find(item=>item.transect_record_id===session.transect_record_id);
   activeAnimalSession=session.session_id;activeAnimalConfig=session.field_config_snapshot??transect?.field_config??null;
   $('eventMeta').textContent='当前场次记录';
-  summary.innerHTML=`<div class="event-context-card"><strong>${escapeHtml(session.survey_date)} · ${escapeHtml(transect?.transect_code||'样线不可用')}</strong><span>场次：${escapeHtml(session.session_number||'未编号')}</span><span>调查人员：${escapeHtml((session.observers||[]).join('、')||'未填写')}</span></div>`;
+  summary.innerHTML=`<div class="event-context-card"><strong>当前调查：${escapeHtml(session.survey_date)} · ${escapeHtml(session.session_number||'未编号')}</strong><span><b>样线编号：</b>${escapeHtml(transect?.transect_code||session.transect_code_snapshot||'样线不可用')}</span><span>调查人员：${escapeHtml((session.observers||[]).join('、')||'未填写')}</span></div>`;
   $('addEventPageButton').disabled=false;
   const [records,drafts]=await Promise.all([listAnimalRecords({session_id:session.session_id}),listDrafts({session_id:session.session_id})]);
   list.innerHTML=records.length?records.map(record=>`<article class="record-card animal-record-card"><div class="record-main"><div class="record-title">${escapeHtml(record.event_id||'未分配编号')}</div><div class="record-subtitle">${escapeHtml([record.animal_group,record.subject].filter(Boolean).join(' · ')||'未填写调查对象')}</div></div><div class="record-actions"><button class="button button-small button-primary" data-animal-action="copy-note" data-id="${escapeHtml(record.record_id)}" type="button">复制文本</button><button class="button button-small button-secondary" data-animal-action="edit" data-id="${escapeHtml(record.record_id)}" type="button">编辑</button><button class="button button-small button-danger" data-animal-action="delete" data-id="${escapeHtml(record.record_id)}" type="button">删除</button></div></article>`).join(''):emptyState('本场次暂无动物事件记录。点击“新建事件”开始记录。');
@@ -742,6 +746,18 @@ async function handleDraftAction(action,id){
   }
 }
 
+function buildSessionNote(session,transect){
+  const values={...session,transect_code_snapshot:transect?.transect_code||session.transect_code_snapshot||''};
+  return FIELD_CATALOG.batch.filter(field=>{
+    const value=values[field.key];
+    if(field.key==='transect_code_snapshot')return true;
+    return Array.isArray(value)?value.length>0:value!==null&&value!==undefined&&String(value).trim()!=='';
+  }).map(field=>{
+    const value=values[field.key];
+    return field.label+'：'+(Array.isArray(value)?value.join('、'):String(value??'').trim());
+  }).join('\n');
+}
+
 async function copyTextToClipboard(text){
   if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return;}
   const field=document.createElement('textarea');
@@ -778,6 +794,12 @@ async function handleSessionAction(action,id){
   try{
     const session=await getSession(id);if(!session||session.deleted_at){await loadDashboard('场次已不存在，列表已刷新。');return;}
     const transect=await getTransect(session.transect_record_id);
+    if(action==='copy-note'){
+      const note=buildSessionNote(session,transect);
+      try{await copyTextToClipboard(note);setStatus('已复制调查场次信息，包含样线编号，可粘贴到两步路备注。');}
+      catch(error){setStatus(`复制失败：${error?.message||'请检查浏览器剪贴板权限。'}`,true);}
+      return;
+    }
     if(action==='enter'){setNavigationContext('session',id);navigateToPage('events');renderScopedPages();return;}
     if(action==='view'||action==='edit'){openSessionDialog(action,session,transect);return;}
     if(action==='delete'){
@@ -801,7 +823,7 @@ function renderSessions(sessions,transectById){
     const t=transectById.get(s.transect_record_id);
     const primaryTitle = `${s.survey_date} · ${t?.transect_code || '样线不可用'}`;
     const subtitle = [`调查场次：${s.session_number || '未编号'}`,s.observers?.length?`调查人员：${s.observers.join('、')}`:'' ].filter(Boolean).join(' · ');
-    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml(primaryTitle)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div></div><div class="record-actions"><span class="record-tag">${escapeHtml(s.weather||'未记录天气')}</span><button class="button button-small button-secondary" data-session-action="enter" data-id="${escapeHtml(s.session_id)}" type="button">进入调查</button><button class="button button-small button-secondary" data-session-action="view" data-id="${escapeHtml(s.session_id)}" type="button">查看</button><button class="button button-small button-secondary" data-session-action="edit" data-id="${escapeHtml(s.session_id)}" type="button">编辑</button><button class="button button-small button-danger" data-session-action="delete" data-id="${escapeHtml(s.session_id)}" type="button">删除</button></div></article>`;
+    return `<article class="record-card"><div class="record-main"><div class="record-title">${escapeHtml(primaryTitle)}</div><div class="record-subtitle">${escapeHtml(subtitle)}</div></div><div class="record-actions"><span class="record-tag">${escapeHtml(s.weather||'未记录天气')}</span><button class="button button-small button-primary" data-session-action="copy-note" data-id="${escapeHtml(s.session_id)}" type="button">复制文本</button><button class="button button-small button-secondary" data-session-action="enter" data-id="${escapeHtml(s.session_id)}" type="button">进入调查</button><button class="button button-small button-secondary" data-session-action="view" data-id="${escapeHtml(s.session_id)}" type="button">查看</button><button class="button button-small button-secondary" data-session-action="edit" data-id="${escapeHtml(s.session_id)}" type="button">编辑</button><button class="button button-small button-danger" data-session-action="delete" data-id="${escapeHtml(s.session_id)}" type="button">删除</button></div></article>`;
   }).join('');
 }
 
