@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v19-event-context-labels';
+const CACHE_NAME = 'ecosurvey-pwa-v20-transect-entry-flow';
 const APP_SHELL = [
   './',
   './index.html',
