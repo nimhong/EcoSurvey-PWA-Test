@@ -342,6 +342,139 @@ async function createAnimalRecord(input = {}) {
     });
 }
 
+/**
+ * 将草稿原子转换为正式动物事件。
+ * 正式事件创建、事件编号保留和草稿软删除在同一 IndexedDB 事务中完成。
+ * 同一草稿只能成功转换一次；重复提交会因草稿已失效而停止。
+ */
+async function convertDraftToAnimalRecord(draftId, input = {}) {
+    const timestamp = nowIso();
+    const recordId = createId();
+    const storeNames = [
+        STORE_NAMES.drafts,
+        STORE_NAMES.sessions,
+        STORE_NAMES.transects,
+        STORE_NAMES.tasks,
+        STORE_NAMES.projects,
+        STORE_NAMES.counters,
+        STORE_NAMES.reservedEventIds,
+        STORE_NAMES.animalRecords
+    ];
+
+    return runTransaction(storeNames, 'readwrite', transaction => {
+        const draftStore = transaction.objectStore(STORE_NAMES.drafts);
+        const sessionStore = transaction.objectStore(STORE_NAMES.sessions);
+        const transectStore = transaction.objectStore(STORE_NAMES.transects);
+        const taskStore = transaction.objectStore(STORE_NAMES.tasks);
+        const projectStore = transaction.objectStore(STORE_NAMES.projects);
+        const counterStore = transaction.objectStore(STORE_NAMES.counters);
+        const reservationStore = transaction.objectStore(STORE_NAMES.reservedEventIds);
+        const animalStore = transaction.objectStore(STORE_NAMES.animalRecords);
+
+        const draftRequest = draftStore.get(draftId);
+        draftRequest.onsuccess = () => {
+            const draft = draftRequest.result;
+            if (!isActive(draft)) {
+                transaction.abort();
+                return;
+            }
+
+            if (!draft.session_id || input.session_id !== draft.session_id) {
+                transaction.abort();
+                return;
+            }
+
+            let normalized;
+            try {
+                normalized = normalizeAnimalRecord(input, draft.session_id);
+            } catch (error) {
+                transaction.abort();
+                return;
+            }
+
+            const sessionRequest = sessionStore.get(draft.session_id);
+            sessionRequest.onsuccess = () => {
+                const session = sessionRequest.result;
+                if (
+                    !isActive(session) ||
+                    !session.survey_date ||
+                    !session.system_code_snapshot ||
+                    !session.session_number
+                ) {
+                    transaction.abort();
+                    return;
+                }
+
+                const transectRequest = transectStore.get(session.transect_record_id);
+                transectRequest.onsuccess = () => {
+                    const transect = transectRequest.result;
+                    if (!isActive(transect)) {
+                        transaction.abort();
+                        return;
+                    }
+
+                    const createRecord = () => {
+                        const counterKey = `event_number:${session.session_id}`;
+                        const counterRequest = counterStore.get(counterKey);
+                        counterRequest.onsuccess = () => {
+                            const sequence = (counterRequest.result?.value ?? 0) + 1;
+                            const eventId = makeEventId(session, sequence);
+                            const record = {
+                                record_id: recordId,
+                                event_id: eventId,
+                                ...normalized,
+                                created_at: timestamp,
+                                updated_at: timestamp,
+                                deleted_at: null
+                            };
+
+                            reservationStore.add({
+                                event_id: eventId,
+                                record_id: recordId,
+                                reserved_at: timestamp
+                            });
+                            counterStore.put({ key: counterKey, value: sequence });
+                            animalStore.add(record);
+
+                            draft.deleted_at = timestamp;
+                            draft.updated_at = timestamp;
+                            draftStore.put(draft);
+                        };
+                    };
+
+                    if (!transect.task_id) {
+                        createRecord();
+                        return;
+                    }
+
+                    const taskRequest = taskStore.get(transect.task_id);
+                    taskRequest.onsuccess = () => {
+                        const task = taskRequest.result;
+                        if (!isActive(task)) {
+                            transaction.abort();
+                            return;
+                        }
+
+                        if (!task.project_id) {
+                            createRecord();
+                            return;
+                        }
+
+                        const projectRequest = projectStore.get(task.project_id);
+                        projectRequest.onsuccess = () => {
+                            if (!isActive(projectRequest.result)) {
+                                transaction.abort();
+                                return;
+                            }
+                            createRecord();
+                        };
+                    };
+                };
+            };
+        };
+    });
+}
+
 /** 读取单条动物记录。 */
 async function getAnimalRecord(recordId) {
     return getRecord(STORE_NAMES.animalRecords, recordId);
@@ -749,6 +882,7 @@ export {
     ANIMAL_GROUPS,
     COUNT_FIELDS,
     createAnimalRecord,
+    convertDraftToAnimalRecord,
     getAnimalRecord,
     listAnimalRecords,
     updateAnimalRecord,
