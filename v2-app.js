@@ -402,7 +402,7 @@ async function handleTransectAction(action,id) {
         const created=await createSession({transect_record_id:id});
         setNavigationContext('session',created.session_id);
         await loadDashboard('已创建首次调查场次，请查看场次信息并进入动物事件记录。');
-        openSessionDialog('view',created,transect);
+        openSessionDialog('edit',created,transect);
       }else if(sessions.length===1){
         setNavigationContext('session',sessions[0].session_id);
         openSessionDialog('view',sessions[0],transect);
