@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v20-transect-entry-flow';
+const CACHE_NAME = 'ecosurvey-pwa-v21-session-fields';
 const APP_SHELL = [
   './',
   './index.html',
