@@ -36,7 +36,7 @@ const FIELD_CATALOG = Object.freeze({
     {key:'transect_code_snapshot',label:'样线编号',template:true},
     {key:'main_habitat',label:'主要生境类型',template:true},
     {key:'disturbance_type',label:'人为干扰类型',template:true},
-    {key:'disturbance_level',label:'人为干扰强度',template:true}
+    {key:'disturbance_level',label:'人为干扰程度',template:true}
   ],
   record: [
     {key:'animal_group',label:'动物类群',fixed:true,required:true},
