@@ -124,6 +124,7 @@ const elements = {
   sessionTransectId: $('sessionTransectId'), sessionDate: $('sessionDate'),
   sessionObservers: $('sessionObservers'), sessionIdentifiers: $('sessionIdentifiers'),
   sessionRecorder: $('sessionRecorder'), sessionWeatherChoices: $('sessionWeatherChoices'), sessionMainHabitatChoices: $('sessionMainHabitatChoices'),
+  sessionAdditionalFields: $('sessionAdditionalFields'),
   sessionRemark: $('sessionRemark'), sessionFormError: $('sessionFormError'),
   saveSession: $('saveSessionButton'),
   sessionFieldConfigSnapshot: $('sessionFieldConfigSnapshot'),
@@ -484,6 +485,38 @@ function renderChoiceChips(host,options,selected=[],name='choice'){
   const chosen=new Set(selected);
   host.innerHTML=options.map(option=>`<label class="choice-chip"><input type="checkbox" name="${name}" value="${escapeHtml(option)}" ${chosen.has(option)?'checked':''}><span>${escapeHtml(option)}</span></label>`).join('');
 }
+function renderSessionAdditionalFields(config, session = null) {
+  const host = elements.sessionAdditionalFields;
+  if (!host) return;
+
+  const additionalFields = [
+    {key:'air_temperature',label:'气温',type:'number',step:'0.1'},
+    {key:'water_temperature',label:'水温',type:'number',step:'0.1'},
+    {key:'humidity',label:'湿度',type:'number',step:'0.1'},
+    {key:'ph',label:'pH值',type:'number',step:'0.1'},
+    {key:'disturbance_type',label:'人为干扰类型',type:'text'},
+    {key:'disturbance_level',label:'人为干扰强度',type:'text'}
+  ];
+
+  const enabledFields = additionalFields.filter(field => config?.batch?.[field.key]?.enabled === true);
+  host.innerHTML = enabledFields.map(field => {
+    const setting = config.batch[field.key];
+    const value = session?.[field.key] ?? '';
+    const required = setting.required ? 'required' : '';
+    const step = field.step ? `step="${field.step}"` : '';
+    return `<label for="session_${field.key}">${field.label}${setting.required ? ' <span>*</span>' : ''}</label>
+      <input id="session_${field.key}" data-session-field="${field.key}" type="${field.type}" ${step} value="${escapeHtml(value)}" ${required}>`;
+  }).join('');
+}
+
+function collectSessionAdditionalFields() {
+  const values = {};
+  for (const input of elements.sessionAdditionalFields.querySelectorAll('[data-session-field]')) {
+    values[input.dataset.sessionField] = input.value.trim();
+  }
+  return values;
+}
+
 function openSessionDialog(mode,session,transect){
   $('sessionEnterEventsButton').hidden=mode!=='view';
   sessionDialogMode=mode;elements.sessionForm.reset();elements.sessionFormError.textContent='';
@@ -495,7 +528,9 @@ function openSessionDialog(mode,session,transect){
   renderChoiceChips(elements.sessionWeatherChoices,WEATHER_OPTIONS,Array.isArray(session?.weather)?session.weather:String(session?.weather||'').split(/[、,，]/).map(v=>v.trim()).filter(Boolean),'session-weather');
   renderChoiceChips(elements.sessionMainHabitatChoices,HABITAT_OPTIONS,Array.isArray(session?.main_habitat)?session.main_habitat:[],'session-main-habitat');
   elements.sessionRemark.value=session?.remark||'';
-  renderSessionFieldConfigSnapshot(session?.field_config_snapshot ?? transect?.field_config ?? null);
+  const sessionFieldConfig = session?.field_config_snapshot ?? transect?.field_config ?? null;
+  renderSessionFieldConfigSnapshot(sessionFieldConfig);
+  renderSessionAdditionalFields(sessionFieldConfig, session);
   // 新建场次尚无 session_id，必须清空上一次场次的动物记录，防止旧记录残留在新场次窗口。
   activeAnimalSession = mode === 'create' ? null : (session?.session_id || null);
   activeAnimalConfig = session?.field_config_snapshot ?? transect?.field_config ?? null;
@@ -525,7 +560,7 @@ async function saveSession(event){
   elements.saveSession.disabled=true;elements.sessionFormError.textContent='';
   const data={transect_record_id:elements.sessionTransectId.value,survey_date:elements.sessionDate.value,
     observers:splitPeople(elements.sessionObservers.value),identifiers:splitPeople(elements.sessionIdentifiers.value),
-    recorder:elements.sessionRecorder.value,weather:[...elements.sessionWeatherChoices.querySelectorAll('input:checked')].map(input=>input.value).join('、'),main_habitat:[...elements.sessionMainHabitatChoices.querySelectorAll('input:checked')].map(input=>input.value),remark:elements.sessionRemark.value};
+    recorder:elements.sessionRecorder.value,weather:[...elements.sessionWeatherChoices.querySelectorAll('input:checked')].map(input=>input.value).join('、'),main_habitat:[...elements.sessionMainHabitatChoices.querySelectorAll('input:checked')].map(input=>input.value),...collectSessionAdditionalFields(),remark:elements.sessionRemark.value};
   try{
     let savedSession;
     if(sessionDialogMode==='edit'){savedSession=await updateSession(elements.sessionId.value,data);if(!savedSession)throw Error('场次不存在或已删除，无法修改。');}
