@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v22-first-session-edit';
+const CACHE_NAME = 'ecosurvey-pwa-v23-atomic-draft-conversion';
 const APP_SHELL = [
   './',
   './index.html',
