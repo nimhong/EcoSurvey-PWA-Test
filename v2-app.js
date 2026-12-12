@@ -494,8 +494,8 @@ function renderSessionAdditionalFields(config, session = null) {
     {key:'water_temperature',label:'水温',type:'number',step:'0.1'},
     {key:'humidity',label:'湿度',type:'number',step:'0.1'},
     {key:'ph',label:'pH值',type:'number',step:'0.1'},
-    {key:'disturbance_type',label:'人为干扰类型',type:'text'},
-    {key:'disturbance_level',label:'人为干扰强度',type:'text'}
+    {key:'disturbance_type',label:'人为干扰类型',type:'multi-select',options:DISTURBANCE_TYPE_OPTIONS},
+    {key:'disturbance_level',label:'人为干扰程度',type:'select',options:DISTURBANCE_LEVEL_OPTIONS}
   ];
 
   const enabledFields = additionalFields.filter(field => config?.batch?.[field.key]?.enabled === true);
@@ -503,16 +503,31 @@ function renderSessionAdditionalFields(config, session = null) {
     const setting = config.batch[field.key];
     const value = session?.[field.key] ?? '';
     const required = setting.required ? 'required' : '';
+    const label = `${field.label}${setting.required ? ' <span>*</span>' : ''}`;
+    if (field.type === 'multi-select') {
+      const selected = Array.isArray(value) ? value : value ? [value] : [];
+      return `<fieldset class="choice-panel session-multi-choice"><legend>${label}</legend><div class="choice-chip-list">${field.options.map(option => `<label class="choice-chip"><input type="checkbox" data-session-field="${field.key}" value="${escapeHtml(option)}" ${selected.includes(option) ? 'checked' : ''}><span>${escapeHtml(option)}</span></label>`).join('')}</div></fieldset>`;
+    }
+    if (field.type === 'select') {
+      return `<label for="session_${field.key}">${label}</label><select id="session_${field.key}" data-session-field="${field.key}" ${required}><option value="">请选择</option>${field.options.map(option => `<option value="${escapeHtml(option)}" ${value === option ? 'selected' : ''}>${escapeHtml(option)}</option>`).join('')}</select>`;
+    }
     const step = field.step ? `step="${field.step}"` : '';
-    return `<label for="session_${field.key}">${field.label}${setting.required ? ' <span>*</span>' : ''}</label>
+    return `<label for="session_${field.key}">${label}</label>
       <input id="session_${field.key}" data-session-field="${field.key}" type="${field.type}" ${step} value="${escapeHtml(value)}" ${required}>`;
   }).join('');
 }
 
 function collectSessionAdditionalFields() {
   const values = {};
-  for (const input of elements.sessionAdditionalFields.querySelectorAll('[data-session-field]')) {
-    values[input.dataset.sessionField] = input.value.trim();
+  const fields = [...elements.sessionAdditionalFields.querySelectorAll('[data-session-field]')];
+  for (const input of fields) {
+    const key = input.dataset.sessionField;
+    if (input.type === 'checkbox') {
+      if (!Array.isArray(values[key])) values[key] = [];
+      if (input.checked) values[key].push(input.value);
+    } else {
+      values[key] = input.value.trim();
+    }
   }
   return values;
 }
@@ -576,6 +591,8 @@ async function saveSession(event){
 
 const HABITAT_OPTIONS = ['针叶林','针阔混交林','落叶阔叶林','常绿阔叶林','灌丛','草地','草坡','农田','果园','河流','湖泊','湿地/沼泽','裸地','裸岩','居民区','其他'];
 const WEATHER_OPTIONS = ['晴','多云','阴','小雨','中雨','大雨','雷雨','雪','雾'];
+const DISTURBANCE_TYPE_OPTIONS = ['道路','建筑','农业活动','放牧','采集','旅游活动','施工','其他'];
+const DISTURBANCE_LEVEL_OPTIONS = ['无','轻','中','重'];
 const GENERAL_BEHAVIOR_OPTIONS = ['移动','休息','觅食','饮水','发声','警戒','逃逸','争斗','繁殖','筑巢/筑穴','其他'];
 const HERPETOLOGY_BEHAVIOR_OPTIONS = ['晒背','运动','交配','争斗','觅食','休息'];
 const EVIDENCE_OPTIONS = ['目击','粪便','声音','痕迹','遗留物'];
