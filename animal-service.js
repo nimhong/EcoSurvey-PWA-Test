@@ -371,6 +371,7 @@ async function convertDraftToAnimalRecord(draftId, input = {}) {
         const reservationStore = transaction.objectStore(STORE_NAMES.reservedEventIds);
         const animalStore = transaction.objectStore(STORE_NAMES.animalRecords);
 
+        return new Promise(resolve => {
         const draftRequest = draftStore.get(draftId);
         draftRequest.onsuccess = () => {
             const draft = draftRequest.result;
@@ -439,6 +440,7 @@ async function convertDraftToAnimalRecord(draftId, input = {}) {
                             draft.deleted_at = timestamp;
                             draft.updated_at = timestamp;
                             draftStore.put(draft);
+                            resolve(record);
                         };
                     };
 
@@ -472,6 +474,7 @@ async function convertDraftToAnimalRecord(draftId, input = {}) {
                 };
             };
         };
+        });
     });
 }
 
