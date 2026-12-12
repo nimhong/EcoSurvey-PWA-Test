@@ -15,7 +15,7 @@ import {
   softDeleteSession, restoreSession, getBeijingDate
 } from './session-service.js';
 import {
-  ANIMAL_GROUPS, createAnimalRecord, getAnimalRecord,
+  ANIMAL_GROUPS, createAnimalRecord, convertDraftToAnimalRecord, getAnimalRecord,
   listAnimalRecords, updateAnimalRecord, softDeleteAnimalRecord, restoreAnimalRecord
 } from './animal-service.js';
 import { createDraft, getDraft, listDrafts, updateDraft, softDeleteDraft } from './draft-service.js';
@@ -718,12 +718,11 @@ async function saveAnimal(event){
     if(animalDialogMode==='edit'){
       const updated=await updateAnimalRecord(elements.animalRecordId.value,data);
       if(!updated)throw new Error('动物记录不存在或已删除，无法修改。');
+    }else if(animalDialogMode==='draft'){
+      const converted=await convertDraftToAnimalRecord(elements.animalRecordId.value,data);
+      if(!converted)throw new Error('草稿已不存在或已转换，请刷新后核对记录。');
     }else{
       await createAnimalRecord(data);
-      if(animalDialogMode==='draft'){
-        const removed=await softDeleteDraft(elements.animalRecordId.value);
-        if(!removed)throw new Error('事件已保存，但草稿状态更新失败。请刷新后核对记录，避免重复提交。');
-      }
     }
     if(elements.animalDialog.open)elements.animalDialog.close();
     activeAnimalDraft=null;
