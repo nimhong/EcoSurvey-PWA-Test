@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ecosurvey-pwa-v23-atomic-draft-conversion';
+const CACHE_NAME = 'ecosurvey-pwa-v24-disturbance-options';
 const APP_SHELL = [
   './',
   './index.html',
